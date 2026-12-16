@@ -2,7 +2,7 @@ import asyncio
 from pathlib import Path
 
 from server.utils.router import method
-from fastapi import APIRouter, HTTPException, Response, UploadFile
+from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from server.rio import league
 from server.state import State
 from fastapi.responses import ORJSONResponse
@@ -229,7 +229,7 @@ async def rio_browse_hud(session_id: str | None = None) -> ORJSONResponse:
 
 
 @router.post("/rio/league")
-async def import_league(game_id: str, manifest: UploadFile, artwork: list[UploadFile] | None = None):
+async def import_league(game_id: str, manifest: UploadFile, artwork: list[UploadFile] = File(default_factory=list)):
     """The operator confirms the current HUD game. No game image is uploaded."""
     try:
         doc = league.parse(await manifest.read(65537))
@@ -239,7 +239,7 @@ async def import_league(game_id: str, manifest: UploadFile, artwork: list[Upload
     wanted.update(p.portraitSha256 for p in doc.away.players + doc.home.players)
     wanted.discard(None)
     art = {}
-    for file in (artwork or [])[:20]:
+    for file in artwork[:20]:
         image = await asyncio.to_thread(league.thumbnail, await file.read(2**21 + 1), wanted)
         if image:
             art[image[0]] = image[1]
@@ -260,7 +260,7 @@ async def clear_league():
     provider = RioGameDataProvider
     async with provider._lock():
         provider.league = None
-        await State.SetBatch([("score.1.league", None)])
+        await State.SetBatch([("score.1.clone_matchup", None)])
     return {"cleared": True}
 
 

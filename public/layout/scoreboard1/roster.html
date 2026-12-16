@@ -78,6 +78,7 @@
       fetchSettings: true,
       shouldRender: (key) =>
         key.startsWith(`score.${SCOREBOARD}.player.${TEAM_NUM}.`)
+        || key === `score.${SCOREBOARD}.clone_matchup`
         || key === `score.${SCOREBOARD}.half_inning`
         || key === `score.${SCOREBOARD}.home_team`
         || key === `score.${SCOREBOARD}.source_type`

@@ -65,6 +65,8 @@ async def test_import_to_hud_board_and_clear(monkeypatch):
     from server.api.v1.rio import router
     from server.rio.provider import RioGameDataProvider as provider
     from server.state import State
+    from server.league_logos import LeagueLogos
+    monkeypatch.setattr(State, "hooks", [LeagueLogos.on_write])
 
     doc, game = matchup()
     app = FastAPI()
@@ -79,6 +81,58 @@ async def test_import_to_hud_board_and_clear(monkeypatch):
         assert (await client.post("/rio/league?game_id=20", files=upload)).status_code == 409
         response = await client.post("/rio/league?game_id=21", files=upload)
         assert response.status_code == 200
-        assert State.state["score"]["1"]["league"]["gameId"] == "21"
+        assert State.state["score"]["1"]["clone_matchup"]["gameId"] == "21"
+        assert State.state["score"]["1"]["league"] == ""
         assert (await client.delete("/rio/league")).status_code == 200
-        assert not State.state["score"]["1"].get("league")
+        assert not State.state["score"]["1"].get("clone_matchup")
+
+
+async def test_import_multiple_portraits(monkeypatch):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from server.api.v1.rio import router
+    from server.rio.provider import RioGameDataProvider as provider
+
+    app = FastAPI()
+    app.include_router(router)
+    doc, game = matchup()
+    monkeypatch.setattr(provider, "_league_frame", game)
+    monkeypatch.setattr(provider, "league", None)
+    monkeypatch.setattr(provider, "_hud_targets", [1])
+    monkeypatch.setattr(provider, "_feed_released", False)
+    monkeypatch.setattr(provider, "_raw_game", {"game_id": 21, "entrants": [[{}], [{}]]})
+    files = []
+    for i, color in enumerate(("red", "green")):
+        data = io.BytesIO()
+        Image.new("RGBA", (64, 64), color).save(data, "PNG")
+        png = data.getvalue()
+        digest = hashlib.sha256(png).hexdigest()
+        doc["away"]["players"][i]["portraitSha256"] = digest
+        files.append(("artwork", (digest + ".png", png, "image/png")))
+    files.append(("manifest", ("matchup.mssb.json", json.dumps(doc))))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/rio/league?game_id=21", files=files)
+        assert response.status_code == 200
+        assert response.json() == {"missing": 0}
+        for i, color in enumerate(("red", "green")):
+            digest = doc["away"]["players"][i]["portraitSha256"]
+            response = await client.get("/rio/league/art/" + digest)
+            assert Image.open(io.BytesIO(response.content)).getpixel((0, 0)) == Image.new("RGBA", (1, 1), color).getpixel((0, 0))
+        await provider._invalidate_league()
+        assert (await client.get("/rio/league/art/" + digest)).status_code == 404
+
+
+def test_mac_game_id_and_position_change():
+    doc, game = matchup()
+    game["game_id"] = "2,790,079,319"
+    binding = League(game["game_id"], parse(json.dumps(doc).encode()), {})
+    game["pitcher"] = 7
+    before = binding.project(game, False)["teams"][1]["players"][7]
+    game.update(pitcher=4,
+                home_roster_7_defensive={"Pitches Thrown": 4},
+                home_roster_4_defensive={"Pitches Thrown": 1})
+    players = binding.project(game, False)["teams"][1]["players"]
+    assert players[7]["playerId"] == before["playerId"]
+    assert players[7]["pitching"][0] == 4
+    assert players[4]["pitching"][0] == 1
+    assert binding.project(dict(game, game_id="2,790,079,320"), False) is None

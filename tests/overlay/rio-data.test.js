@@ -192,7 +192,7 @@ describe('Clone Maker HUD', () => {
         const board = {
             game_id: 7, batter: 'Luigi', batter_roster_index: 1,
             player: { 1: { rio_captainIndex: 1, character: [{ name: 'Mario' }, { name: 'Luigi' }] } },
-            league: { gameId: '7', teams: [{ players, abbreviation: 'AAA' }], runners: ['0'] },
+            league: "Summer", clone_matchup: { gameId: '7', teams: [{ players, abbreviation: 'AAA' }], runners: ['0'] },
         };
         const state = { score: { 1: board } };
         const line = rd.getStatsLine(state, 1, 1);

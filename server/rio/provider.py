@@ -288,7 +288,7 @@ class RioGameDataProvider:
             cls._league_frame = None
             if cls.league:
                 cls.league = None
-                await State.SetBatch([("score.1.league", None)])
+                await State.SetBatch([("score.1.clone_matchup", None)])
 
     @classmethod
     async def Stop(cls):

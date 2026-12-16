@@ -7,7 +7,7 @@ export function LeagueImport() {
     const picker = useRef(null);
     const [busy, setBusy] = useState(false);
     const gameId = useStateStore(s => s.score?.[1]?.game_id);
-    const active = useStateStore(s => s.score?.[1]?.league);
+    const active = useStateStore(s => s.score?.[1]?.clone_matchup);
     async function update(files) {
         setBusy(true);
         try {

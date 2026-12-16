@@ -28,7 +28,7 @@
 
   function matchup(state, sb) {
     const board = deepGet(state, `score.${sb}`);
-    const data = board?.league;
+    const data = board?.clone_matchup;
     return isHudSource(sb) && !board?.restored && data?.gameId === String(board?.game_id)
       ? data : null;
   }
