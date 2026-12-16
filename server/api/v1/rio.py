@@ -2,7 +2,9 @@ import asyncio
 from pathlib import Path
 
 from server.utils.router import method
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response, UploadFile
+from server.rio import league
+from server.state import State
 from fastapi.responses import ORJSONResponse
 from server.rio.provider import RioGameDataProvider, get_default_hud_file_path, get_user_hud_path
 from server.settings import Settings
@@ -224,3 +226,47 @@ async def rio_browse_hud(session_id: str | None = None) -> ORJSONResponse:
     if selected:
         return ORJSONResponse({"success": True, "path": selected})
     return ORJSONResponse({"success": False, "path": None})
+
+
+@router.post("/rio/league")
+async def import_league(game_id: str, manifest: UploadFile, artwork: list[UploadFile] | None = None):
+    """The operator confirms the current HUD game. No game image is uploaded."""
+    try:
+        doc = league.parse(await manifest.read(65537))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    wanted = {team.logoSha256 for team in (doc.away, doc.home)}
+    wanted.update(p.portraitSha256 for p in doc.away.players + doc.home.players)
+    wanted.discard(None)
+    art = {}
+    for file in (artwork or [])[:20]:
+        image = await asyncio.to_thread(league.thumbnail, await file.read(2**21 + 1), wanted)
+        if image:
+            art[image[0]] = image[1]
+    provider = RioGameDataProvider
+    async with provider._lock():
+        binding = league.League(game_id, doc, art)
+        frame = provider._league_frame
+        if (1 not in provider._hud_targets or provider._feed_released or
+                not provider._raw_game or not binding.project(frame, False)):
+            raise HTTPException(409, "Wait for a live pitch and check both lineups.")
+        provider.league = binding
+        await provider._apply_board(provider._raw_game, 1)
+    return {"missing": len(wanted - art.keys())}
+
+
+@router.delete("/rio/league")
+async def clear_league():
+    provider = RioGameDataProvider
+    async with provider._lock():
+        provider.league = None
+        await State.SetBatch([("score.1.league", None)])
+    return {"cleared": True}
+
+
+@router.get("/rio/league/art/{digest}")
+async def league_art(digest: str):
+    current = RioGameDataProvider.league
+    if not current or digest not in current.art:
+        raise HTTPException(404, "No matching artwork.")
+    return Response(current.art[digest], media_type="image/png")

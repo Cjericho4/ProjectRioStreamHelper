@@ -1,3 +1,4 @@
+import { LeagueImport } from "./LeagueImport";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Info, RotateCw } from 'lucide-react';
 import { useSettingsStore } from '../../../context/store';
@@ -117,6 +118,7 @@ export const ModeRow = memo(function ModeRow({ d, gameModes, stats, refreshHud, 
                     Use live
                 </Button>
             )}
+            {d.transport === "hud" && <LeagueImport />}
             {/* THE RECOVERY PATH AFTER A CLEAR OR A HAND EDIT — the only way to
                 put Project Rio's game back on a board the producer has blanked, so
                 it says what it does. It was a bare ↻ beside a badge, which reads

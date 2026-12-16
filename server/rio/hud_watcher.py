@@ -30,6 +30,7 @@ class HudWatcher:
     def __init__(self, hud_file: Path, on_update: Callable[[dict], Awaitable[None]]):
         self.hud_file = hud_file
         self.on_update = on_update
+        self.on_invalid: Callable[[], Awaitable[None]] | None = None
         self.latest_game_data: dict | None = None
         self.last_error: str | None = None
         self._task: asyncio.Task | None = None
@@ -64,6 +65,8 @@ class HudWatcher:
         except Exception as e:
             self.last_error = str(e)
             logger.error(f"[HudWatcher] Error reading HUD file: {e}")
+        if self.on_invalid:
+            await self.on_invalid()
         return None
 
     async def _watch_loop(self):
@@ -84,6 +87,8 @@ class HudWatcher:
                     change_type in (Change.modified, Change.added)
                     for change_type, _ in changes
                 )
+                if not has_modify and self.on_invalid:
+                    await self.on_invalid()
                 if has_modify:
                     try:
                         game = await self.reload()

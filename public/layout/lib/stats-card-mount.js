@@ -159,6 +159,7 @@ export function mountStatsCard({ host, sb, team, settingsType = 'statsbar',
    * "Stats" — a board with no game loaded has no stat set to name.
    */
   function resolveHead(info, settings) {
+    if (info.playerId) return { show: true, text: info.charName };
     const mode = g(settings, `overlays.${SETTINGS_TYPE}.topLine`, 'off');
     if (mode === 'custom') {
       const text = String(g(settings, `overlays.${SETTINGS_TYPE}.topLineText`, '') || '').trim();
@@ -357,7 +358,7 @@ export function mountStatsCard({ host, sb, team, settingsType = 'statsbar',
     // pitching are different stat sets with different column budgets, so a flip
     // between them re-lays-out the row and wants the same dissolve a new batter
     // gets. Without it, a player who bats and pitches kept one key across both.
-    const charKey = `${theme}|${info.role}|${info.charName}`;
+    const charKey = `${theme}|${info.role}|${info.playerId || info.charName}`;
     const charChanged = charKey !== prevCharKey;
     const wasShowing = prevCharKey !== '';
     prevCharKey = charKey;

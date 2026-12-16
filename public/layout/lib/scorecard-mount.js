@@ -379,7 +379,7 @@ export function mountScorecard({ host, sb }) {
   function bindRoster(prefix, team) {
     for (let i = 0; i < 9; i++) {
       const name = g(OverlayBase.state, `score.${SB}.player.${team}.character.${i}.name`, '');
-      engine.setImage(`${prefix}-char-${i}`, name ? charIconUrl(name) : '');
+      engine.setImage(`${prefix}-char-${i}`, window.RioData?.leaguePlayer?.(OverlayBase.state, SB, team, i)?.imgUrl || (name ? charIconUrl(name) : ''));
     }
   }
 
@@ -455,7 +455,7 @@ export function mountScorecard({ host, sb }) {
         baseEl.style.fill = occupied ? 'var(--accent)' : DOT_OFF;
         baseEl.style.stroke = occupied ? 'none' : 'var(--border)';
       }
-      engine.setImage(`runner-${b}`, occupied && names[b - 1] ? charIconUrl(names[b - 1]) : '');
+      engine.setImage(`runner-${b}`, occupied && names[b - 1] ? (window.RioData?.runnerIcon?.(d.frame, SB, b, names[b - 1]) || charIconUrl(names[b - 1])) : '');
       const changed = occupied !== baseState[b - 1];
       if (changed && occupied && gsap && runnerEl) {
         gsap.fromTo(runnerEl, { transformOrigin: '50% 50%', scale: 0.4, opacity: 0 },
@@ -485,7 +485,8 @@ export function mountScorecard({ host, sb }) {
     const line = (idx != null && idx >= 0)
       ? g(state, `score.${SB}.stats.${team}.character.${idx}.current_game.${lineKey}`, '')
       : '';
-    return { icon: charIconUrl(name), line: line || '' };
+    const player = window.RioData?.leaguePlayer?.(state, SB, team, idx);
+    return { icon: player?.imgUrl || charIconUrl(name), line: player?.name || line || '' };
   }
 
   function bindAtBat(state, d) {
@@ -568,8 +569,9 @@ export function mountScorecard({ host, sb }) {
     if (engine.usesAppVars) OverlayBase.applyDesignSettings(SETTINGS_TYPE, NS);
     else OverlayBase.clearDesignSettings(SETTINGS_TYPE, NS);
 
-    const p1 = g(state, `score.${SB}.player.1.rioName`, '');
-    const p2 = g(state, `score.${SB}.player.2.rioName`, '');
+    const clubs = window.RioData?.matchup?.(state, SB)?.teams;
+    const p1 = clubs?.[0].displayName || g(state, `score.${SB}.player.1.rioName`, '');
+    const p2 = clubs?.[1].displayName || g(state, `score.${SB}.player.2.rioName`, '');
     const hasGame = !!(p1 || p2);
     host.style.display = hasGame ? '' : 'none';
     if (!hasGame) { revealKey = ''; return; }
@@ -608,6 +610,7 @@ export function mountScorecard({ host, sb }) {
       r1: g(state, `score.${SB}.cbRioRunnerOn1`, false),
       r2: g(state, `score.${SB}.cbRioRunnerOn2`, false),
       r3: g(state, `score.${SB}.cbRioRunnerOn3`, false),
+      frame: state,
       r1Name: g(state, `score.${SB}.runner1Name`, ''),
       r2Name: g(state, `score.${SB}.runner2Name`, ''),
       r3Name: g(state, `score.${SB}.runner3Name`, ''),

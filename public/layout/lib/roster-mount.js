@@ -40,6 +40,11 @@ const CSS = `
 .team-logo-container img { width: var(--trailing-size, 104px); height: auto; object-fit: contain; }
 .character-container { display: flex; align-items: center; justify-content: center; position: relative; overflow: visible; }
 .character-container img:not(.superstar-badge) { width: var(--char-size, 52px); height: auto; object-fit: contain; }
+.roster-number {
+  position: absolute; bottom: 0; left: 0; padding: 1px 4px;
+  border: 2px solid; border-radius: 5px; color: white;
+  font: bold 14px/1.1 sans-serif; text-shadow: 0 1px 2px black, 0 0 3px black;
+}
 .superstar-badge {
   position: absolute; bottom: -4px; right: -4px; width: 24px; height: 24px;
   object-fit: contain; filter: drop-shadow(0 0 3px rgba(245,159,0,0.9));
@@ -155,6 +160,14 @@ export function renderRoster(container, { state, settings, sb, team }) {
     img.src = slot.imgUrl;
     img.onerror = () => img.style.display = 'none';
     div.appendChild(img);
+    if (slot.playerId && slot.number) {
+      const badge = document.createElement('span');
+      badge.className = 'roster-number';
+      badge.style.backgroundColor = slot.color;
+      badge.style.borderColor = slot.trim;
+      badge.textContent = slot.number;
+      div.appendChild(badge);
+    }
     if (showSuperstars && slot.isStarred) {
       const badge = document.createElement('img');
       badge.src = `${OverlayBase.BASE_URL}/game_assets/msb/gameIcons/superstar.png`;

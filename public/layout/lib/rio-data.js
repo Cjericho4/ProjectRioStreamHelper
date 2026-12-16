@@ -26,6 +26,38 @@
     return `${OverlayBase.BASE_URL}/game_assets/msb/characterIcons/${id}.png`;
   }
 
+  function matchup(state, sb) {
+    const board = deepGet(state, `score.${sb}`);
+    const data = board?.league;
+    return isHudSource(sb) && !board?.restored && data?.gameId === String(board?.game_id)
+      ? data : null;
+  }
+
+  function artUrl(digest) {
+    return /^[a-f0-9]{64}$/.test(digest) ? `${OverlayBase.BASE_URL}/api/v1/rio/league/art/${digest}` : '';
+  }
+
+  function leaguePlayer(state, sb, team, index) {
+    const club = matchup(state, sb)?.teams[team - 1];
+    const player = club?.players[index];
+    if (!player) return null;
+    const name = player.displayName + (player.number ? ' #' + player.number : '');
+    return { ...player, name, club: club.abbreviation, color: club.primaryColor, trim: club.secondaryColor,
+      imgUrl: artUrl(player.portraitSha256) || charIconUrl(player.sourceName) };
+  }
+
+  function runnerIcon(state, sb, base, fallback) {
+    const data = matchup(state, sb);
+    const id = data?.runners[base - 1];
+    if (id) {
+      for (const team of data.teams) {
+        const player = team.players.find(p => p.playerId === id);
+        if (player) return artUrl(player.portraitSha256) || charIconUrl(player.sourceName);
+      }
+    }
+    return charIconUrl(fallback);
+  }
+
   function roleIconUrl(role) {
     const file = role === 'batting' ? 'bat.png' : 'glove.png';
     return `${OverlayBase.BASE_URL}/game_assets/msb/gameIcons/${file}`;
@@ -45,6 +77,8 @@
    * MSB team is only what their captain happens to imply. "" when none.
    */
   function leagueLogoUrl(state, sb, team) {
+    const custom = matchup(state, sb)?.teams[team - 1];
+    if (custom) return artUrl(custom.logoSha256);
     const path = deepGet(state, `score.${sb}.player.${team}.league_logo`, '');
     return path ? `${OverlayBase.BASE_URL}${path}` : '';
   }
@@ -116,7 +150,7 @@
     const idx = deepGet(state, `score.${sb}.player.${team}.rio_captainIndex`, null);
     if (idx == null || idx < 0 || idx > 8) return '';
     const name = deepGet(state, `score.${sb}.player.${team}.character.${idx}.name`, '');
-    return name ? charIconUrl(name) : '';
+    return leaguePlayer(state, sb, team, idx)?.imgUrl || (name ? charIconUrl(name) : '');
   }
 
   /** Index of `charName` in team's 9-character roster, or -1. */
@@ -152,7 +186,7 @@
     if (hasCaptain) {
       const char = deepGet(player, `character.${captainIndex}`) ?? {};
       const name = char.name || '';
-      slots.push({ kind: 'captain', name, imgUrl: charIconUrl(name), isStarred: !!char.is_starred });
+      slots.push({ kind: 'captain', name, imgUrl: charIconUrl(name), ...leaguePlayer(state, sb, team, captainIndex), isStarred: !!char.is_starred });
     }
 
     for (let i = 0; i < 9; i++) {
@@ -160,7 +194,7 @@
       const char = deepGet(player, `character.${i}`) ?? {};
       const name = char.name || '';
       const kind = (!hasCaptain && i === 0) ? 'captain' : 'char';
-      slots.push({ kind, name, imgUrl: charIconUrl(name), isStarred: !!char.is_starred });
+      slots.push({ kind, name, imgUrl: charIconUrl(name), ...leaguePlayer(state, sb, team, i), isStarred: !!char.is_starred });
     }
 
     const hasAnyChar = slots.some(s => s.name);
@@ -225,6 +259,7 @@
     const rosterIdx = role === 'batting'
       ? deepGet(state, `score.${sb}.batter_roster_index`)
       : deepGet(state, `score.${sb}.pitcher_roster_index`);
+    if (matchup(state, sb) && !(Number.isInteger(rosterIdx) && rosterIdx >= 0 && rosterIdx < 9)) return null;
     const charIndex = (rosterIdx != null && rosterIdx >= 0)
       ? rosterIdx
       : findCharIndex(state, sb, team, charName);
@@ -253,6 +288,13 @@
   function buildStatsLine(state, sb, team, charName, charIndex, role) {
     if (!charName || charIndex == null || charIndex < 0) return null;
 
+    const player = leaguePlayer(state, sb, team, charIndex);
+    if (player) {
+      const labels = role === 'batting' ? ['AB', 'H', 'HR', 'RBI'] : ['P', 'K', 'H', 'ER'];
+      return { charName: player.name, playerId: player.playerId, charIndex, role,
+        charIconUrl: player.imgUrl, gameLine: '', bottomLabel: player.club, gameMode: '',
+        stats: labels.map((label, i) => ({ label, value: player[role][i], width: 3 })) };
+    }
     const statsObj = deepGet(state, `score.${sb}.stats.${team}.character.${charIndex}`);
     const b = statsObj?.batting ?? {};
     const p = statsObj?.pitching ?? {};
@@ -326,7 +368,7 @@
 
   window.RioData = {
     charIconUrl,
-    roleIconUrl,
+    roleIconUrl, leaguePlayer, runnerIcon, matchup,
     teamLogoUrl,
     leagueLogoUrl,
     fmt1, fmt2, fmt3,

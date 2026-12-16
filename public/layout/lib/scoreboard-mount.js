@@ -754,7 +754,8 @@ export function mountScoreboard({ host, sb, size }) {
       // stats line — a side with no per-character stats still has someone on
       // the field, and the portrait is the half of this that always works.
       const who = batting ? d.batter : d.pitcher;
-      engine.setImage(`s${T}-live-icon`, who ? charIconUrl(who) : '');
+      const custom = window.RioData?.leaguePlayer?.(state, SB, T, g(state, `score.${SB}.${batting ? 'batter' : 'pitcher'}_roster_index`));
+      engine.setImage(`s${T}-live-icon`, custom?.imgUrl || (who ? charIconUrl(who) : ''));
       engine.setText(`s${T}-role`, who && role ? (batting ? 'AB' : 'P') : '', { optional: true });
 
       const line = (vis.showStats && window.RioData)
@@ -768,10 +769,13 @@ export function mountScoreboard({ host, sb, size }) {
   }
 
   function bindLive(d, state, vis) {
-    engine.setImage('bat-icon', charIconUrl(d.batter));
-    engine.setText('bat-name', d.batter || '');
-    engine.setImage('pit-icon', charIconUrl(d.pitcher));
-    engine.setText('pit-name', d.pitcher || '');
+    const batting = window.RioData?.getTeamRole(state, SB, 1) === 'batting' ? 1 : 2;
+    const bat = window.RioData?.leaguePlayer?.(state, SB, batting, g(state, `score.${SB}.batter_roster_index`));
+    const pit = window.RioData?.leaguePlayer?.(state, SB, 3 - batting, g(state, `score.${SB}.pitcher_roster_index`));
+    engine.setImage('bat-icon', bat?.imgUrl || charIconUrl(d.batter));
+    engine.setText('bat-name', bat?.name || d.batter || '');
+    engine.setImage('pit-icon', pit?.imgUrl || charIconUrl(d.pitcher));
+    engine.setText('pit-name', pit?.name || d.pitcher || '');
     bindSideLive(state, d, vis);
 
     // Three balls, two strikes, two outs — the TERMINAL value of each count is
@@ -797,7 +801,7 @@ export function mountScoreboard({ host, sb, size }) {
         baseEl.style.fill = occupied ? 'var(--accent)' : DOT_OFF;
         baseEl.style.stroke = occupied ? 'none' : 'var(--border)';
       }
-      engine.setImage(`runner-${b}`, occupied && names[b - 1] ? charIconUrl(names[b - 1]) : '');
+      engine.setImage(`runner-${b}`, occupied && names[b - 1] ? (window.RioData?.runnerIcon?.(d.frame, SB, b, names[b - 1]) || charIconUrl(names[b - 1])) : '');
     }
   }
 
@@ -861,7 +865,7 @@ export function mountScoreboard({ host, sb, size }) {
       for (let i = 0; i < 9; i++) {
         const name = g(state, `score.${SB}.player.${t}.character.${i}.name`, '');
         if (name) count++;
-        engine.setImage(`s${t}-char-${i}`, name ? charIconUrl(name) : '');
+        engine.setImage(`s${t}-char-${i}`, window.RioData?.leaguePlayer?.(state, SB, t, i)?.imgUrl || (name ? charIconUrl(name) : ''));
         if (capIdx != null && i === capIdx && name) capEl = engine.slots[`s${t}-char-${i}`];
       }
       // The captain ring is a theme shape the mount parks around the captain's
@@ -986,8 +990,9 @@ export function mountScoreboard({ host, sb, size }) {
     if (engine.usesAppVars) OverlayBase.applyDesignSettings(SETTINGS_TYPE, NS);
     else OverlayBase.clearDesignSettings(SETTINGS_TYPE, NS);
 
-    const p1 = g(state, `score.${SB}.player.1.rioName`, '');
-    const p2 = g(state, `score.${SB}.player.2.rioName`, '');
+    const clubs = window.RioData?.matchup?.(state, SB)?.teams;
+    const p1 = clubs?.[0].displayName || g(state, `score.${SB}.player.1.rioName`, '');
+    const p2 = clubs?.[1].displayName || g(state, `score.${SB}.player.2.rioName`, '');
     const hasGame = !!(p1 || p2);
     host.style.display = hasGame ? '' : 'none';
     // Say WHY, or a blank source is indistinguishable from a broken one. The
@@ -1029,6 +1034,7 @@ export function mountScoreboard({ host, sb, size }) {
       r1: g(state, `score.${SB}.cbRioRunnerOn1`, false),
       r2: g(state, `score.${SB}.cbRioRunnerOn2`, false),
       r3: g(state, `score.${SB}.cbRioRunnerOn3`, false),
+      frame: state,
       r1Name: g(state, `score.${SB}.runner1Name`, ''),
       r2Name: g(state, `score.${SB}.runner2Name`, ''),
       r3Name: g(state, `score.${SB}.runner3Name`, ''),

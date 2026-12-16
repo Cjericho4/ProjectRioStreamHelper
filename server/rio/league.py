@@ -1,0 +1,151 @@
+"""One operator-confirmed matchup for the local HUD. Never change pyrio records."""
+import hashlib
+import io
+import json
+from typing import Annotated, Literal
+
+from PIL import Image
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from server.rio.pyrio.lookup import LookupDicts
+
+ID = Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")]
+Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+Color = Annotated[str, Field(pattern=r"^#[a-fA-F0-9]{6}$")]
+Slot = Annotated[int, Field(ge=0, le=53)]
+Hand = Annotated[int, Field(ge=0, le=1)]
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Named(Record):
+    displayName: str = Field(max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$")
+
+
+class Player(Named):
+    playerId: ID
+    number: str | None = Field(default=None, pattern=r"^[0-9]{1,3}$")
+    charId: Slot
+    sourceCharId: Slot
+    fieldingPosition: int = Field(ge=0, le=8)
+    battingHand: Hand
+    fieldingHand: Hand
+    captain: bool
+    star: bool
+    portraitSha256: Digest | None = None
+
+
+class Team(Named):
+    teamId: ID
+    abbreviation: str = Field(pattern=r"^[A-Z0-9]{2,5}$")
+    uniformId: str = Field(pattern=r"^[a-z0-9_-]{1,32}$")
+    primaryColor: Color
+    secondaryColor: Color
+    logoSha256: Digest | None = None
+    players: list[Player] = Field(min_length=9, max_length=9)
+
+
+class Manifest(Record):
+    format: Literal["mssb-matchup-v1"]
+    isoSha256: Digest
+    hudSha256: Digest
+    away: Team
+    home: Team
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs) or None in obj.values():
+        raise ValueError("Duplicate key or null field.")
+    return obj
+
+
+def parse(raw: bytes) -> Manifest:
+    if len(raw) > 65536:
+        raise ValueError("Manifest exceeds 64 KiB.")
+    try:
+        doc = Manifest.model_validate(json.loads(raw.decode("utf8"), object_pairs_hook=unique))
+    except (ValidationError, ValueError, RecursionError) as exc:
+        raise ValueError("Choose a valid Clone Maker v1 manifest.") from exc
+    teams = [doc.away, doc.home]
+    players = doc.away.players + doc.home.players
+    if doc.away.teamId == doc.home.teamId or any(not x.displayName.strip() for x in teams + players):
+        raise ValueError("Check team IDs and public names.")
+    if len({p.playerId for p in players}) != 18 or len({p.charId for p in players}) != 18:
+        raise ValueError("The matchup requires 18 unique players and slots.")
+    for team in teams:
+        if sum(p.captain for p in team.players) != 1 or len({p.fieldingPosition for p in team.players}) != 9:
+            raise ValueError("Each team needs one captain and nine positions.")
+    return doc
+
+
+def thumbnail(data, wanted):
+    digest = hashlib.sha256(data).hexdigest()
+    if len(data) > 2**21 or digest not in wanted:
+        return None
+    try:
+        with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
+            if max(image.size) > 1024:
+                return None
+            image.thumbnail((256, 256))
+            out = io.BytesIO()
+            image.convert("RGBA").save(out, "PNG")
+            return digest, out.getvalue()
+    except (ValueError, OSError, Image.DecompressionBombError):
+        return None
+
+
+def live_rows(game, doc):
+    """Match in Rio order, before scoreboard orientation or captain promotion."""
+    names = LookupDicts.CHAR_NAME
+    if (not game or not game.get("game_id") or game.get("event_num") in (None, "") or game.get("game_over")
+            or game.get("half_inning") not in (0, 1)):
+        return None
+    rows = []
+    for side, team in (("away", doc.away), ("home", doc.home)):
+        players = []
+        for i, player in enumerate(team.players):
+            prefix = f"{side}_roster_{i}_"
+            slot = game.get(prefix + "char")
+            expected = names[player.charId]
+            if not ((type(slot) is int and slot == player.charId) or
+                    (slot == expected and list(names.values()).count(expected) == 1)):
+                return None
+            off = game.get(prefix + "offensive") or {}
+            defense = game.get(prefix + "defensive") or {}
+            players.append({
+                **player.model_dump(exclude_none=True),
+                "sourceName": names[player.sourceCharId],
+                "batting": [off.get(k, 0) for k in ("At Bats", "Hits", "Homeruns", "RBI")],
+                "pitching": [defense.get(k, 0) for k in ("Pitches Thrown", "Strikeouts", "Hits Allowed", "Earned Runs")],
+            })
+        rows.append({**team.model_dump(exclude={"players"}, exclude_none=True), "players": players})
+    return rows
+
+
+class League:
+    def __init__(self, game_id, doc, art):
+        self.game_id = str(game_id)
+        self.doc = doc
+        self.art = art
+
+    def project(self, game, swapped):
+        if str((game or {}).get("game_id")) != self.game_id:
+            return None
+        rows = live_rows(game, self.doc)
+        if not rows:
+            return None
+        for team in rows:
+            for item in [team, *team["players"]]:
+                for key in ("portraitSha256", "logoSha256"):
+                    if item.get(key) not in self.art:
+                        item.pop(key, None)
+        batting = rows[game["half_inning"]]["players"]
+        runners = []
+        for base in ("first", "second", "third"):
+            i = game.get(f"runner_on_{base}_roster")
+            runners.append(batting[i]["playerId"] if game.get(f"runner_on_{base}") and
+                           type(i) is int and 0 <= i < 9 else None)
+        return {"gameId": self.game_id, "teams": rows[::-1] if swapped else rows, "runners": runners}

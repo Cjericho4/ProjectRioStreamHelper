@@ -180,3 +180,29 @@ describe('getStatsLine — precision and each category\'s width', () => {
         }
     });
 });
+
+describe('Clone Maker HUD', () => {
+    it('keeps two identical characters separate through captain promotion and stale frames', () => {
+        delete window.RioData;
+        const rd = load({ project_rio: { hud_enabled: true } });
+        const players = ['One', 'Two'].map((displayName, i) => ({
+            displayName, playerId: String(i), sourceName: 'DK', number: '0' + i,
+            batting: [2, i, 0, 1], pitching: [7, 0, 0, 0],
+        }));
+        const board = {
+            game_id: 7, batter: 'Luigi', batter_roster_index: 1,
+            player: { 1: { rio_captainIndex: 1, character: [{ name: 'Mario' }, { name: 'Luigi' }] } },
+            league: { gameId: '7', teams: [{ players, abbreviation: 'AAA' }], runners: ['0'] },
+        };
+        const state = { score: { 1: board } };
+        const line = rd.getStatsLine(state, 1, 1);
+        expect(line.charName).toBe('Two #01');
+        expect(line.stats[1].value).toBe(1);
+        expect(rd.getRosterSlots(state, 1, 1)[0].playerId).toBe('1');
+        expect(rd.runnerIcon(state, 1, 1, 'Mario')).toContain('/dk.png');
+        board.batter_roster_index = -1;
+        expect(rd.getStatsLine(state, 1, 1)).toBeNull();
+        board.game_id = 8;
+        expect(rd.getStatsLine(state, 1, 1).charName).toBe('Luigi');
+    });
+});
