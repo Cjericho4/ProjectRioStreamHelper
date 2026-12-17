@@ -172,3 +172,26 @@ async def test_an_ongoing_api_game_is_never_marked_over_by_this_key(mock_socket)
     api_frame.pop("game_over", None)
     await apply_parsed_game_to_state(api_frame, 1)
     assert deep_get(State.state, "score.1.game_over") is False
+
+
+def test_broadcast_completion_overrides_score_inference(tmp_path):
+    path = tmp_path / "broadcast.hud.json"
+    watcher = HudWatcher(path, on_update=None)
+    hud = orjson.loads((FIXTURE_DIR / "game1_mid.json").read_bytes())
+    frame = {"format": "rio-broadcast-v1", "phase": "frame", "hud": hud, "hudSha256": "a"*64}
+
+    def read():
+        path.write_bytes(orjson.dumps(frame))
+        return RioGameDataProvider.parse_game_data(watcher._read_and_parse())
+
+    assert read()["game_over"]
+    frame["gameOver"] = False
+    assert not read()["game_over"]
+    hud.update({"Half Inning": 1, "Inning": 12, "Home Score": 6})
+    assert not read()["game_over"]
+    frame["gameOver"] = True
+    assert read()["game_over"]
+    for value in [None, 0, 1, "false", "true", {}]:
+        frame["gameOver"] = value
+        with pytest.raises(ValueError, match="gameOver"):
+            read()

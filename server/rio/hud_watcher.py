@@ -140,6 +140,10 @@ class HudWatcher:
             if phase != "frame" or not isinstance(data.get("hud"), dict):
                 raise ValueError("Invalid broadcast frame")
             game = self._convert_hud_data_format(HudObj(data["hud"]))
+            if "gameOver" in data:
+                if not isinstance(data["gameOver"], bool):
+                    raise ValueError("Invalid broadcast gameOver")
+                game["game_over"] = data["gameOver"]
             game["starting_hud_sha256"] = data.get("hudSha256")
             return game
         return self._convert_hud_data_format(HudObj(data))

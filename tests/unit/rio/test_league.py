@@ -269,3 +269,23 @@ async def test_prepare_clear_and_artwork_rejection(monkeypatch, tmp_path):
         assert (await client.delete("/rio/league")).status_code == 200
         assert not board["clone_session"] and not board["clone_matchup"]
         assert provider.prepared is None
+
+
+def test_same_play_finishes_tie_once_and_cannot_end_rematch():
+    plan, game = prepared_game()
+    last = dict(game, event_num="147b", game_over=False)
+    assert plan.follow(last) and plan.phase == "live"
+    final = dict(last, game_over=True)
+    assert plan.follow(final) and plan.phase == "final"
+    assert plan.closed(last)
+    assert plan.follow(dict(game, game_id=22))
+    assert plan.follow(final) is None
+    assert plan.phase == "live"
+
+
+@pytest.mark.parametrize("change", [{"starting_hud_sha256": "f"*64}, {"away_roster_3_char": "Luigi"}])
+def test_completion_rechecks_matchup(change):
+    plan, game = prepared_game()
+    assert plan.follow(game)
+    assert plan.follow(dict(game, **change, game_over=True)) is None
+    assert plan.phase == "mismatch"

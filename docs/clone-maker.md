@@ -17,6 +17,12 @@ Use **Prepare league** for automatic games. Use **Import league** for one manual
 The server keeps one package in memory. It ignores the frame present at selection.
 It checks the SHA-256 of the starting HUD and all 18 game slots on each live frame.
 It cannot distinguish two game images with the same starting HUD and slots. Check the image separately.
+Rio confirms a normal finish with `gameOver: true` on the last play.
+The play can have the same event number as the previous update.
+A tied game stays live until Rio confirms the end.
+A quit or desync hides the sources.
+Older feeds omit this field. They use score rules and can miss a tied finish.
+
 Each new game has separate player totals. A late frame cannot reopen a finished game.
 
 ## Add automatic browser sources to OBS
