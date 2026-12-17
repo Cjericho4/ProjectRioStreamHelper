@@ -31,8 +31,10 @@ class HudWatcher:
         self.hud_file = hud_file
         self.on_update = on_update
         self.on_invalid: Callable[[], Awaitable[None]] | None = None
+        self.on_boundary: Callable[[str], Awaitable[None]] | None = None
         self.latest_game_data: dict | None = None
         self.last_error: str | None = None
+        self.last_boundary: str | None = None
         self._task: asyncio.Task | None = None
         self._stop_event = asyncio.Event()
 
@@ -57,38 +59,51 @@ class HudWatcher:
         Sets self.last_error if the read fails, for diagnostics.
         """
         self.last_error = None
+        self.last_boundary = None
         try:
             raw = await asyncio.to_thread(self._read_and_parse)
+            if raw and "broadcast_phase" in raw:
+                self.latest_game_data = None
+                self.last_boundary = raw["broadcast_phase"]
+                if self.on_boundary:
+                    await self.on_boundary(raw["broadcast_phase"])
+                return None
             if raw is not None:
                 self.latest_game_data = raw
                 return raw
         except Exception as e:
             self.last_error = str(e)
             logger.error(f"[HudWatcher] Error reading HUD file: {e}")
+        await self._invalidate()
+        return None
+
+    async def _invalidate(self):
+        self.last_boundary = None
+        self.latest_game_data = None
         if self.on_invalid:
             await self.on_invalid()
-        return None
 
     async def _watch_loop(self):
         """Watch the HUD file's parent directory for changes to the target file."""
         watch_dir = self.hud_file.parent
         target_name = self.hud_file.name
+        atomic = target_name == "broadcast.hud.json"
 
         try:
             async for changes in awatch(
                 watch_dir,
                 watch_filter=lambda change, path: Path(path).name == target_name,
                 stop_event=self._stop_event,
-                debounce=300,
-                step=200,
+                debounce=50 if atomic else 300,
+                step=10 if atomic else 200,
             ):
                 # Any modification to the target file triggers a read
                 has_modify = any(
                     change_type in (Change.modified, Change.added)
                     for change_type, _ in changes
                 )
-                if not has_modify and self.on_invalid:
-                    await self.on_invalid()
+                if not has_modify:
+                    await self._invalidate()
                 if has_modify:
                     try:
                         game = await self.reload()
@@ -96,10 +111,12 @@ class HudWatcher:
                             await self.on_update(game)
                     except Exception as e:
                         logger.error(f"[HudWatcher] Error processing HUD update: {e}")
+                        await self._invalidate()
         except asyncio.CancelledError:
             raise
         except Exception as e:
             logger.error(f"[HudWatcher] Watch loop fatal error: {e}")
+            await self._invalidate()
 
     def _read_and_parse(self) -> dict | None:
         """Read the HUD file and convert to flat game dict. Runs in thread.
@@ -114,8 +131,18 @@ class HudWatcher:
         with open(self.hud_file, "rb") as f:
             data = orjson.loads(f.read())
 
-        hud = HudObj(data)
-        return self._convert_hud_data_format(hud)
+        if self.hud_file.name == "broadcast.hud.json" and data.get("format") != "rio-broadcast-v1":
+            raise ValueError("Unknown broadcast format")
+        if data.get("format") == "rio-broadcast-v1":
+            phase = data.get("phase")
+            if phase in ("waiting", "disconnected"):
+                return {"broadcast_phase": phase}
+            if phase != "frame" or not isinstance(data.get("hud"), dict):
+                raise ValueError("Invalid broadcast frame")
+            game = self._convert_hud_data_format(HudObj(data["hud"]))
+            game["starting_hud_sha256"] = data.get("hudSha256")
+            return game
+        return self._convert_hud_data_format(HudObj(data))
 
     @staticmethod
     def _game_over(hud_data: HudObj) -> bool:

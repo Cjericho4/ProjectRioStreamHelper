@@ -193,6 +193,7 @@ class RioGameDataProvider:
     # server/bindings.py); refreshed in _reset_side_preservation (called
     # whenever the HUD toggle or active scoreboards change).
     _hud_targets: list[int] = []
+    prepared = None
     league = None
     _league_frame = None
 
@@ -275,6 +276,7 @@ class RioGameDataProvider:
 
         cls.hud_watcher = HudWatcher(hud_path, on_update=cls._on_hud_game_update)
         cls.hud_watcher.on_invalid = cls._invalidate_league
+        cls.hud_watcher.on_boundary = cls._invalidate_league
         cls.hud_watcher.start()
 
         # Do an initial read
@@ -283,20 +285,34 @@ class RioGameDataProvider:
             await cls._on_hud_game_update(game)
 
     @classmethod
-    async def _invalidate_league(cls):
+    async def _invalidate_league(cls, phase=None):
         async with cls._lock():
             cls._league_frame = None
-            if cls.league:
+            if cls.league or cls.prepared:
                 cls.league = None
-                await State.SetBatch([("score.1.clone_matchup", None)])
+                cls._raw_game = cls.current_game = None
+                if cls.prepared:
+                    cls.prepared.invalidate(phase)
+                await cls.publish_league_status()
+
+    @classmethod
+    async def publish_league_status(cls):
+        await State.SetBatch([
+            ("score.1.clone_matchup", None),
+            ("score.1.clone_session", cls.prepared.status() if cls.prepared else None),
+        ])
 
     @classmethod
     async def Stop(cls):
         """Stop the file watcher."""
-        await cls._invalidate_league()
         if cls.hud_watcher:
             await cls.hud_watcher.stop()
             cls.hud_watcher = None
+        async with cls._lock():
+            cls._league_frame = None
+            if cls.league or cls.prepared:
+                cls.league = cls.prepared = None
+                await cls.publish_league_status()
 
     @classmethod
     async def ReloadHudPath(cls):
@@ -329,6 +345,7 @@ class RioGameDataProvider:
 
         cls.hud_watcher = HudWatcher(new_path, on_update=cls._on_hud_game_update)
         cls.hud_watcher.on_invalid = cls._invalidate_league
+        cls.hud_watcher.on_boundary = cls._invalidate_league
         cls.hud_watcher.start()
         # The stat directory is a sibling of the HUD file's, so auto-capture was
         # left watching the old rig's folder. Imported here, not at module level:
@@ -339,6 +356,8 @@ class RioGameDataProvider:
         if game:
             await cls._on_hud_game_update(game)
             return True
+        if getattr(cls.hud_watcher, "last_boundary", None):
+            return False
         err = cls.hud_watcher.last_error or "unknown reason"
         logger.warning(f"[RioGameDataProvider] Watcher started but initial read of {new_path} failed: {err}")
         return False
@@ -567,7 +586,7 @@ class RioGameDataProvider:
         cls._prev_player_sides = {}
         cls._prev_inning = None
         cls._prev_game_id = None
-        cls.league = cls._league_frame = None
+        cls.prepared = cls.league = cls._league_frame = None
         cls._sides_swapped = False
         cls._user_overridden = False
         # Every caller of this re-seats the current frame right after (the HUD
@@ -637,6 +656,8 @@ class RioGameDataProvider:
         raw_left, raw_right = _feed_names(parsed)
         swapped, reason = cls._decide(raw_left, raw_right, sb=sb)
         board = cls._orient_copy(parsed) if swapped else parsed
+        if sb == 1 and cls.prepared:
+            board = {**board, "clone_session": cls.prepared.status()}
         if sb == 1 and cls.league and str(parsed.get("game_id")) == cls.league.game_id:
             board = {**board, "league": cls.league.project(cls._league_frame, swapped)}
         await apply_parsed_game_to_state(
@@ -794,7 +815,7 @@ class RioGameDataProvider:
         """
         if not cls._feed_released:
             logger.info("[RIO] HUD feed released — board cleared by hand")
-        cls.league = cls._league_frame = None
+        cls.prepared = cls.league = cls._league_frame = None
         cls._feed_released = True
         latest = cls.hud_watcher.latest_game_data if cls.hud_watcher else None
         cls._released_frame = cls._frame_sig(latest) or cls._released_frame
@@ -813,6 +834,8 @@ class RioGameDataProvider:
         # The frame the producer cleared, read back off disk (the boot read, or a
         # file touch that changed nothing) — hold the board empty. Only an
         # explicit re-read (ReloadHudPath) forgets the release first.
+        if cls.prepared and cls.prepared.closed(game_json):
+            return
         sig = cls._frame_sig(game_json)
         if cls._released_frame and sig == cls._released_frame:
             cls._feed_released = True
@@ -835,6 +858,10 @@ class RioGameDataProvider:
         # the live-API assignment path, which already does this from the game's
         # mode. Done before on_new_game so its stats fetch uses the new tag.
         resync, cls._game_mode_resync = cls._game_mode_resync, False
+        if is_new_game and cls.prepared and cls.league:
+            cls.league = None
+            cls.prepared.invalidate("waiting")
+            await cls.publish_league_status()
         if is_new_game:
             # A fresh HUD game reverts every manual name override back to the
             # HUD value (the override is scoped to a single game).
@@ -867,7 +894,9 @@ class RioGameDataProvider:
             StatsTracker.on_hud_update(game_json, sb)
 
         cls._league_frame = game_json
-        if cls.league and (is_new_game or not cls.league.project(game_json, False)):
+        if cls.prepared:
+            cls.league = cls.prepared.follow(game_json)
+        elif cls.league and (is_new_game or not cls.league.project(game_json, False)):
             cls.league = None
         parsed = cls.parse_game_data(game_json)
         parsed = cls._preserve_player_sides(parsed, is_new_game)

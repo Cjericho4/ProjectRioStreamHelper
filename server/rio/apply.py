@@ -124,6 +124,7 @@ async def apply_parsed_game_to_state(parsed: dict, scoreboard_number: int, home_
     entries = [
         (f"{sb}.home_team", home_team),
         (f"{sb}.clone_matchup", parsed.get("league")),
+        (f"{sb}.clone_session", parsed.get("clone_session")),
         (f"{sb}.game_id", parsed.get("game_id")),
         (f"{sb}.score_left", parsed.get("team1score", 0)),
         (f"{sb}.score_right", parsed.get("team2score", 0)),
@@ -343,6 +344,7 @@ async def apply_completed_game_to_state(game: dict, scoreboard_number: int, side
         # source config); don't mirror it into State here — that would
         # silently override the user's selected source.
         (f"{sb}.clone_matchup", None),
+        (f"{sb}.clone_session", None),
         (f"{sb}.game_id", game.get("game_id")),
         (f"{sb}.game_completed", True),
         # A record fetched from the API is current, whatever its age as a GAME
@@ -494,6 +496,7 @@ def clear_game_entries(scoreboard_number: int) -> list[tuple]:
         (f"{base}.{RESTORED_KEY}", False),
         (f"{base}.{RESTORED_AT_KEY}", ""),
         (f"{base}.clone_matchup", None),
+        (f"{base}.clone_session", None),
         (f"{base}.game_id", None),
         (f"{base}.home_team", 2),
         (f"{base}.innings_selected", None),

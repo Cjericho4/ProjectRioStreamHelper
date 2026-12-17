@@ -25,7 +25,7 @@ def require(condition, message):
 
 
 @contextmanager
-def server(temp, log, first):
+def server(temp, log, first=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -37,8 +37,11 @@ def server(temp, log, first):
         "project_rio": {"hud_enabled": True},
         "overlays": {"roster": {"showSuperstars": False, "showRoleIcon": False}},
     }))
-    hud = temp / "decoded.hud.json"
-    hud.write_bytes(first.read_bytes())
+    hud = temp / ("decoded.hud.json" if first else "broadcast.hud.json")
+    if first:
+        hud.write_bytes(first.read_bytes())
+    else:
+        hud.write_text(json.dumps({"format": "rio-broadcast-v1", "phase": "waiting"}))
     env = dict(os.environ, PRSH_USER_DATA_DIR=str(data), PRSH_PORT=str(port),
                PRSH_NO_BROWSER="1", PRSH_HUD_FILE=str(hud), PRSH_DEV="0",
                PYTHONPATH=str(ROOT / "rio-visualizer"))
@@ -202,13 +205,141 @@ def exercise(browser, url, hud, package, output):
     context.close()
 
 
+def exercise_session(browser, url, hud, package):
+    """Replay sanitized frames recorded from the fork in a fresh, isolated desk."""
+    art = package / "Broadcast"
+    manifest = art / "matchup.mssb.json"
+    doc = json.loads(manifest.read_bytes())
+    games = sorted(package.glob("game*.jsonl"))
+    require(len(games) >= 2, "Provide at least two games.")
+    ctx = browser.new_context(viewport={"width": 1600, "height": 1000})
+    desk = ctx.new_page()
+    desk.goto(url)
+    desk.locator("button").filter(has_text="Scoreboard 1").first.wait_for(timeout=20000)
+    for _ in range(3):
+        if desk.get_by_role("dialog").count():
+            desk.keyboard.press("Escape")
+        desk.wait_for_timeout(400)
+    desk.locator("button").filter(has_text="Scoreboard 1").first.click()
+    desk.on("dialog", lambda d: d.accept() if d.type == "confirm" else d.dismiss())
+    with desk.expect_file_chooser() as chooser:
+        desk.get_by_text("Prepare league", exact=True).click()
+    chooser.value.set_files([manifest, *art.glob("*.png")])
+    expect(desk.get_by_text("Waiting for Rio", exact=True)).to_be_visible()
+
+    def source(name, team):
+        view = ctx.new_page()
+        view.goto(f"{url}/layout/scoreboard1/{name}.html?scoreboard=1&team={team}&size=l&league=1")
+        return view
+
+    score = source("scoreboard", 1)
+    cards = [source("statscard", side) for side in (1, 2)]
+
+    def visible(pages, yes):
+        for view in pages:
+            expect(view.locator("html")).to_have_css("opacity", "1" if yes else "0")
+
+    def send(data):
+        tmp = hud.with_suffix(".tmp")
+        tmp.write_bytes(json.dumps(data).encode())
+        tmp.replace(hud)
+
+    def wait(phase, key=None):
+        score.wait_for_function("""([phase,key]) => {
+          const b = OverlayBase.state.score?.[1];
+          const m = b?.clone_matchup;
+          return b?.clone_session?.phase === phase &&
+            (key ? m?.gameId === key[0] && m?.eventNum === key[1] : !m);
+        }""", arg=[phase, key], timeout=10000)
+
+    def boundary(phase):
+        send({"format": "rio-broadcast-v1", "phase": phase})
+        wait(phase)
+        visible([score, *cards], False)
+
+    visible([score, *cards], False)
+    ids = set()
+    for game in games:
+        frames = [json.loads(line) for line in game.read_bytes().splitlines()]
+        gid = str(frames[0]["hud"]["GameID"])
+        require(gid not in ids, "Repeated game ID")
+        ids.add(gid)
+        last = None
+        turns = 0
+        for i, data in enumerate(frames):
+            frame = data["hud"]
+            final = i == len(frames) - 1
+            send(data)
+            wait("final" if final else "live", [gid, frame["Event Num"]])
+            visible([score], True)
+            if final:
+                visible(cards, False)
+                expect(score.locator('[data-slot="final-badge"]')).to_have_attribute("opacity", "1")
+                for slot, side in enumerate(("away", "home"), 1):
+                    expect(score.locator("body")).to_contain_text(doc[side]["displayName"])
+                    value = str(frame[side.title() + " Score"])
+                    expect(score.locator(f'[data-slot="s{slot}-score"]')).to_have_text(value)
+                break
+            roles = [frame["Batter Roster Loc"], frame["Pitcher Roster Loc"]]
+            if frame["Half Inning"]:
+                roles.reverse()
+            if roles == last:
+                continue
+            last = roles
+            turns += 1
+            visible(cards, True)
+            for view, side, idx in zip(cards, ("away", "home"), roles):
+                player = doc[side]["players"][idx]
+                label = player["displayName"] + (" #" + player["number"] if player.get("number") else "")
+                expect(view.locator("body")).to_contain_text(label)
+                if player.get("portraitSha256"):
+                    view.wait_for_function("""sha =>
+                      document.querySelector('[data-slot="char-icon"]')?.href.baseVal.endsWith(sha)
+                    """, arg=player["portraitSha256"])
+        print(f"{game.name}: {len(frames)} frames, {turns} role pairs, final score shown", flush=True)
+        boundary("waiting")
+
+    sample = frames[0]
+    sample["hud"]["GameID"] = "90001"
+    send({**sample, "hudSha256": "0" * 64})
+    wait("mismatch")
+    visible([score, *cards], False)
+    boundary("waiting")
+    sample["hud"]["GameID"] = "90002"
+    send(sample)
+    wait("live", ["90002", sample["hud"]["Event Num"]])
+    visible([score, *cards], True)
+    for fault in ("malformed", "missing"):
+        if fault == "malformed":
+            send({"format": "rio-broadcast-v1", "phase": "frame"})
+        else:
+            hud.unlink()
+        wait("disconnected")
+        visible([score, *cards], False)
+        send(sample)
+        wait("live", ["90002", sample["hud"]["Event Num"]])
+        visible([score, *cards], True)
+    boundary("disconnected")
+    desk.get_by_text("Clear league", exact=True).click()
+    expect(desk.get_by_text("Prepare league", exact=True)).to_be_visible()
+    visible([score, *cards], False)
+    print("Wrong starting HUD, malformed file, deletion, recovery, disconnect and clear checks passed", flush=True)
+    ctx.close()
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("package", type=Path)
     ap.add_argument("output", type=Path)
     ap.add_argument("--chromium")
+    ap.add_argument("--session", action="store_true", help="Replay game*.jsonl through the automatic broadcast source")
     args = ap.parse_args()
     args.output.mkdir()
-    with TemporaryDirectory() as scratch, server(Path(scratch), args.output / "server.log", args.package / "Replay" / "01.json") as env:
+    first = None if args.session else args.package / "Replay" / "01.json"
+    with TemporaryDirectory() as scratch, server(Path(scratch), args.output / "server.log", first) as env:
         with sync_playwright() as pw:
-            exercise(pw.chromium.launch(executable_path=args.chromium), *env, args.package, args.output)
+            browser = pw.chromium.launch(executable_path=args.chromium)
+            if args.session:
+                exercise_session(browser, *env, args.package)
+            else:
+                exercise(browser, *env, args.package, args.output)

@@ -136,3 +136,136 @@ def test_mac_game_id_and_position_change():
     assert players[7]["pitching"][0] == 4
     assert players[4]["pitching"][0] == 1
     assert binding.project(dict(game, game_id="2,790,079,320"), False) is None
+
+
+def prepared_game():
+    from server.rio.league import PreparedMatchup
+
+    raw, game = matchup()
+    doc = parse(json.dumps(raw).encode())
+    game["starting_hud_sha256"] = doc.hudSha256
+    return PreparedMatchup(doc, {}), game
+
+
+def test_rematch_uses_the_original_package_and_new_stats():
+    plan, game = prepared_game()
+    first = plan.follow(game)
+    assert first and plan.phase == "live"
+    game["away_roster_1_offensive"] = {"Hits": 4}
+    final = dict(game, event_num="50b", game_over=True)
+    result = plan.follow(final)
+    assert plan.phase == "final"
+    assert result.project(final, True)["teams"][1]["players"][1]["batting"][1] == 4
+    assert plan.closed(final)
+    plan.invalidate("waiting")
+    assert plan.follow(final) is None
+    assert plan.phase == "waiting"
+    second = dict(game, game_id="2,790,079,319", away_roster_1_offensive={})
+    binding = plan.follow(second)
+    assert binding.game_id == "2,790,079,319"
+    assert binding.project(second, False)["teams"][0]["players"][1]["batting"][1] == 0
+    assert plan.closed(game)
+    assert not binding.project(game, False)
+
+
+@pytest.mark.parametrize("change", [
+    {"starting_hud_sha256": "a"*64},
+    {"starting_hud_sha256": None},
+    {"home_roster_8_char": 0},
+    {"away_roster_0_char": 17},
+])
+def test_conflict_requires_a_new_game_or_explicit_selection(change):
+    plan, game = prepared_game()
+    assert plan.follow(game)
+    assert plan.follow({**game, **change}) is None
+    assert plan.phase == "mismatch"
+    assert not plan.closed(game)
+    assert plan.follow(game) is None
+    assert plan.follow(dict(game, game_id=22)) is not None
+
+
+@pytest.mark.parametrize("boundary", ["waiting", "disconnected"])
+def test_late_frame_cannot_reopen_a_stopped_game(boundary):
+    plan, game = prepared_game()
+    assert plan.follow(game)
+    plan.invalidate(None)
+    assert plan.phase == "disconnected"
+    assert plan.follow(game)
+    plan.invalidate(boundary)
+    assert plan.closed(game)
+    assert plan.follow(game) is None
+    assert plan.phase == boundary
+    assert plan.follow(dict(game, game_id="fresh"))
+
+
+def test_prepare_does_not_accept_a_cached_or_terminal_frame():
+    from server.rio.league import PreparedMatchup
+
+    package, game = prepared_game()
+    plan = PreparedMatchup(package.doc, {}, game)
+    assert plan.follow(game.copy()) is None
+    assert plan.phase == "waiting"
+    assert plan.follow(dict(game, event_num="0b"))
+    assert package.follow(dict(game, game_over=True)) is None
+    assert package.phase == "waiting"
+
+
+async def test_watcher_boundaries_discard_the_cached_frame(tmp_path):
+    from server.rio.hud_watcher import HudWatcher
+
+    path = tmp_path / "broadcast.hud.json"
+    watcher = HudWatcher(path, on_update=None)
+    states = []
+
+    async def invalidate(phase="invalid"):
+        states.append(phase)
+
+    watcher.on_boundary = watcher.on_invalid = invalidate
+    for phase in ("waiting", "disconnected", "invalid"):
+        watcher.latest_game_data = {"game_id": "previous"}
+        path.write_text(json.dumps({"format": "rio-broadcast-v1", "phase": phase}))
+        assert await watcher.reload() is None
+        assert watcher.latest_game_data is None
+        assert states[-1] == phase
+        assert watcher.last_boundary == (None if phase == "invalid" else phase)
+    path.write_text(json.dumps({"format": "unexpected", "phase": "waiting"}))
+    assert await watcher.reload() is None
+    assert watcher.last_error == "Unknown broadcast format"
+    assert watcher.last_boundary is None
+
+
+async def test_prepare_clear_and_artwork_rejection(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from server.api.v1.rio import router
+    from server.rio.provider import RioGameDataProvider as provider
+    from server.state import State
+
+    doc, _ = matchup()
+    app = FastAPI()
+    app.include_router(router)
+    watcher = SimpleNamespace(hud_file=tmp_path / "decoded.hud.json", latest_game_data=None)
+    monkeypatch.setattr(provider, "hud_watcher", watcher)
+    monkeypatch.setattr(provider, "prepared", None)
+    monkeypatch.setattr(provider, "league", None)
+    monkeypatch.setattr(provider, "_hud_targets", [1])
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        path = "/rio/league?prepare=true"
+        files = {"manifest": ("matchup.mssb.json", json.dumps(doc))}
+        assert (await client.post(path, files=files)).status_code == 409
+        watcher.hud_file = tmp_path / "broadcast.hud.json"
+        assert (await client.post(path + "&game_id=21", files=files)).status_code == 422
+        assert (await client.post(path, files=files)).status_code == 200
+        plan = provider.prepared
+        board = State.state["score"]["1"]
+        assert board["clone_session"]["phase"] == "waiting"
+        assert not board["clone_matchup"]
+        doc["away"]["logoSha256"] = "a"*64
+        bad = {"manifest": ("matchup.mssb.json", json.dumps(doc))}
+        assert (await client.post(path, files=bad)).status_code == 422
+        assert provider.prepared is plan
+        assert (await client.delete("/rio/league")).status_code == 200
+        assert not board["clone_session"] and not board["clone_matchup"]
+        assert provider.prepared is None

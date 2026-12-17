@@ -325,6 +325,10 @@ class State:
         except Exception:
             logger.warning("unable to load state.json, using default dict")
         _drop_retired(cls.state)
+        board = cls.state.get("score", {}).get("1")
+        if isinstance(board, dict):
+            board.pop("clone_session", None)
+            board.pop("clone_matchup", None)
         cls.last_state = copy.deepcopy(cls.state)
 
     @classmethod

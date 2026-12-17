@@ -109,3 +109,41 @@ describe('an overlay across the state snapshot round trip', () => {
         expect(OB.deepGet(OB.state, 'score.1.batter')).toBe('Peach');
     });
 });
+
+describe('league-only browser sources', () => {
+    const board = phase => ({ score: { 1: {
+        game_id: '10', clone_matchup: { gameId: '10' }, clone_session: { phase },
+    } } });
+
+    it.each(['statscard', 'scoreboard', 'roster'])('gates %s until a fresh snapshot', async name => {
+        const root = document.documentElement;
+        const initialUrl = window.location.href;
+        try {
+            window.history.replaceState({}, '', `/layout/scoreboard1/${name}.html?league=1`);
+            await loadOverlayBase();
+            expect(root.style.opacity).toBe('0');
+            socket.connect();
+            const stale = socket.held['v1.state.get'];
+            socket.server('disconnect');
+            stale(board('live'));
+            await Promise.resolve();
+            expect(root.style.opacity).toBe('0');
+            socket.connect();
+            socket.reply('v1.state.get', board('live'));
+            await Promise.resolve();
+            expect(root.style.opacity).toBe('1');
+            socket.server('v1.state.set', { key: 'score.1.clone_session.phase', value: 'final' });
+            await Promise.resolve();
+            expect(root.style.opacity).toBe(name === 'scoreboard' ? '1' : '0');
+            socket.server('disconnect');
+            expect(root.style.opacity).toBe('0');
+            socket.connect();
+            socket.reply('v1.state.get', board('mismatch'));
+            await Promise.resolve();
+            expect(root.style.opacity).toBe('0');
+        } finally {
+            window.history.replaceState({}, '', initialUrl);
+            root.style.removeProperty('opacity');
+        }
+    });
+});

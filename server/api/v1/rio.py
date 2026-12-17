@@ -4,7 +4,6 @@ from pathlib import Path
 from server.utils.router import method
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from server.rio import league
-from server.state import State
 from fastapi.responses import ORJSONResponse
 from server.rio.provider import RioGameDataProvider, get_default_hud_file_path, get_user_hud_path
 from server.settings import Settings
@@ -114,7 +113,7 @@ async def rio_hud_path_set(path: str = "", session_id: str | None = None) -> ORJ
         "success": True,
         "resolved": str(resolved) if resolved else None,
     }
-    if not loaded:
+    if not loaded and not getattr(RioGameDataProvider.hud_watcher, "last_boundary", None):
         parse_err = ""
         if RioGameDataProvider.hud_watcher and RioGameDataProvider.hud_watcher.last_error:
             parse_err = f" Error: {RioGameDataProvider.hud_watcher.last_error}"
@@ -229,8 +228,11 @@ async def rio_browse_hud(session_id: str | None = None) -> ORJSONResponse:
 
 
 @router.post("/rio/league")
-async def import_league(game_id: str, manifest: UploadFile, artwork: list[UploadFile] = File(default_factory=list)):
-    """The operator confirms the current HUD game. No game image is uploaded."""
+async def import_league(manifest: UploadFile, game_id: str | None = None, prepare: bool = False,
+                        artwork: list[UploadFile] = File(default_factory=list)):
+    """Select one current game or prepare for verified Fast Reset games."""
+    if bool(game_id) == prepare:
+        raise HTTPException(422, "Choose one live game or prepare a matchup.")
     try:
         doc = league.parse(await manifest.read(65537))
     except ValueError as exc:
@@ -245,11 +247,23 @@ async def import_league(game_id: str, manifest: UploadFile, artwork: list[Upload
             art[image[0]] = image[1]
     provider = RioGameDataProvider
     async with provider._lock():
+        if prepare:
+            if 1 not in provider._hud_targets or not provider.hud_watcher:
+                raise HTTPException(409, "Enable Follow local HUD on Board 1 first.")
+            if provider.hud_watcher.hud_file.name != "broadcast.hud.json":
+                raise HTTPException(409, "Select the Rio fork's broadcast.hud.json in Connections.")
+            if wanted - art.keys():
+                raise HTTPException(422, "Select all referenced team and player artwork.")
+            provider.prepared = league.PreparedMatchup(doc, art, provider.hud_watcher.latest_game_data)
+            provider.league = None
+            await provider.publish_league_status()
+            return {"missing": 0, "phase": "waiting"}
         binding = league.League(game_id, doc, art)
         frame = provider._league_frame
         if (1 not in provider._hud_targets or provider._feed_released or
                 not provider._raw_game or not binding.project(frame, False)):
             raise HTTPException(409, "Wait for a live pitch and check both lineups.")
+        provider.prepared = None
         provider.league = binding
         await provider._apply_board(provider._raw_game, 1)
     return {"missing": len(wanted - art.keys())}
@@ -259,8 +273,8 @@ async def import_league(game_id: str, manifest: UploadFile, artwork: list[Upload
 async def clear_league():
     provider = RioGameDataProvider
     async with provider._lock():
-        provider.league = None
-        await State.SetBatch([("score.1.clone_matchup", None)])
+        provider.league = provider.prepared = None
+        await provider.publish_league_status()
     return {"cleared": True}
 
 

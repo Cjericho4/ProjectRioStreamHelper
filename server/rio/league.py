@@ -1,4 +1,4 @@
-"""One operator-confirmed matchup for the local HUD. Never change pyrio records."""
+"""Local lineup selection and game-scoped broadcast identities."""
 import hashlib
 import io
 import json
@@ -97,10 +97,10 @@ def thumbnail(data, wanted):
         return None
 
 
-def live_rows(game, doc):
+def live_rows(game, doc, *, allow_final=False):
     """Match in Rio order, before scoreboard orientation or captain promotion."""
     names = LookupDicts.CHAR_NAME
-    if (not game or not game.get("game_id") or game.get("event_num") in (None, "") or game.get("game_over")
+    if (not game or not game.get("game_id") or game.get("event_num") in (None, "") or (game.get("game_over") and not allow_final)
             or game.get("half_inning") not in (0, 1)):
         return None
     rows = []
@@ -126,7 +126,8 @@ def live_rows(game, doc):
 
 
 class League:
-    def __init__(self, game_id, doc, art):
+    def __init__(self, game_id, doc, art, *, automatic=False):
+        self.automatic = automatic
         self.game_id = str(game_id)
         self.doc = doc
         self.art = art
@@ -134,7 +135,9 @@ class League:
     def project(self, game, swapped):
         if str((game or {}).get("game_id")) != self.game_id:
             return None
-        rows = live_rows(game, self.doc)
+        if self.automatic and game.get("starting_hud_sha256") != self.doc.hudSha256:
+            return None
+        rows = live_rows(game, self.doc, allow_final=self.automatic)
         if not rows:
             return None
         for team in rows:
@@ -148,4 +151,65 @@ class League:
             i = game.get(f"runner_on_{base}_roster")
             runners.append(batting[i]["playerId"] if game.get(f"runner_on_{base}") and
                            type(i) is int and 0 <= i < 9 else None)
-        return {"gameId": self.game_id, "teams": rows[::-1] if swapped else rows, "runners": runners}
+        result = {"gameId": self.game_id, "teams": rows[::-1] if swapped else rows, "runners": runners}
+        if self.automatic:
+            result["eventNum"] = game["event_num"]
+        return result
+
+
+class PreparedMatchup:
+    """One in-memory package. A final or a conflict closes that game ID."""
+
+    def __init__(self, doc, art, current=None):
+        self.doc = doc
+        self.art = art
+        self.phase = "waiting"
+        self._initial = self._key(current)
+        self._closed = set()
+        self._rejected = None
+        self._game_id = None
+
+    @staticmethod
+    def _key(frame):
+        if frame:
+            return str(frame.get("game_id")), frame.get("event_num")
+
+    def status(self):
+        return {"phase": self.phase, "away": self.doc.away.displayName,
+                "home": self.doc.home.displayName}
+
+    def invalidate(self, phase):
+        if phase and self._game_id:
+            self._closed.add(self._game_id)
+            self._game_id = None
+        self.phase = phase or "disconnected"
+
+    def closed(self, game):
+        return str(game.get("game_id")) in self._closed
+
+    def follow(self, game):
+        key = self._key(game)
+        if key == self._initial:
+            return None
+        self._initial = None
+        gid = str(game.get("game_id"))
+        if gid in self._closed:
+            return None
+        if self._game_id != gid:
+            if self._game_id:
+                self._closed.add(self._game_id)
+            self._game_id = gid
+            self.phase = "waiting"
+        if game.get("game_over") and self.phase != "live":
+            self._closed.add(gid)
+            self.phase = "waiting"
+            return None
+        binding = League(gid, self.doc, self.art, automatic=True)
+        if gid == self._rejected or not binding.project(game, False):
+            self._rejected = gid
+            self.phase = "mismatch"
+            return None
+        self.phase = "final" if game.get("game_over") else "live"
+        if self.phase == "final":
+            self._closed.add(gid)
+        return binding

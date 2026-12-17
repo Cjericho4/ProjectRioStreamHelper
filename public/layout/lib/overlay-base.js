@@ -136,6 +136,8 @@
    * — so they are separate params, and the SAMPLE half is opt-in.
    */
   const previewParams = new URLSearchParams(window.location.search);
+  const leagueOnly = previewParams.get('league') === '1';
+  if (leagueOnly) document.documentElement.style.opacity = '0';
   const PREVIEW_MODE = previewParams.get('preview') === '1';
   const SAMPLE_MODE = previewParams.get('sample') === '1';
   const PREVIEW_GLOBALS_ONLY = previewParams.get('preview_globals_only') === '1';
@@ -368,13 +370,33 @@
     // on-load appear/vanish/reappear stutter). One render runs at a time; calls
     // that arrive mid-render coalesce into a single follow-up pass (state is
     // already mutated by the time render is called, so one pass catches up).
+    let synchronized = false;
+    let generation = 0;
+    function leagueReady() {
+      const board = state.score?.[previewParams.get('scoreboard') || '1'];
+      const phase = board?.clone_session?.phase;
+      return synchronized && !demoOn && !board?.restored &&
+        board?.clone_matchup?.gameId === String(board?.game_id) &&
+        (phase === 'live' || (phase === 'final' && window.location.pathname.endsWith('/scoreboard.html')));
+    }
+
+    function hideLeague() {
+      if (leagueOnly) document.documentElement.style.opacity = '0';
+    }
+
     let rendering = false, renderAgain = false;
     async function render() {
+      if (leagueOnly && !leagueReady()) hideLeague();
       if (rendering) { renderAgain = true; return; }
       rendering = true;
       try {
-        do { renderAgain = false; await renderCb(); } while (renderAgain);
+        do {
+          renderAgain = false;
+          if (!leagueOnly || leagueReady()) await renderCb();
+        } while (renderAgain);
+        if (leagueOnly && leagueReady()) document.documentElement.style.opacity = '1';
       } catch (e) {
+        hideLeague();
         console.warn('[OverlayBase] render failed:', e);
       } finally {
         rendering = false;
@@ -460,17 +482,26 @@
       forgetSeed(op.key);
     }
 
+    socket.on('disconnect', () => {
+      synchronized = false;
+      generation++;
+      hideLeague();
+    });
+
     socket.on('connect', () => {
+      const current = ++generation;
       console.log('[OverlayBase] SocketIO connected');
 
       statePending = true;
       stateBuffer = [];
       socket.emit('v1.state.get', {}, (fullState) => {
+        if (current !== generation) return;
         statePending = false;
         const buffered = stateBuffer;
         stateBuffer = [];
         if (fullState && !fullState.error) {
           // Clear and repopulate (preserves object reference)
+          synchronized = true;
           refill(liveTarget(), fullState);
           for (const op of buffered) applyStateOp(op);
           syncDemo();

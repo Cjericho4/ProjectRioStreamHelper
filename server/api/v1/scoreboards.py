@@ -219,6 +219,9 @@ async def set_hud_enabled(
     # Side-preservation caches the HUD-target list; reset recomputes it.
     RioGameDataProvider._reset_side_preservation()
 
+    if not enabled:
+        await RioGameDataProvider.publish_league_status()
+
     if enabled and RioGameDataProvider.hud_watcher \
             and RioGameDataProvider.hud_watcher.latest_game_data:
         parsed = RioGameDataProvider.parse_game_data(

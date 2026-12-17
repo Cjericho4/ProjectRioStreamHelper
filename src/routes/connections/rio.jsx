@@ -116,7 +116,7 @@ export function RioHudConnection() {
     return (
         <ConnCard title="Project Rio" status={<StatusPill tone={tone}>{label}</StatusPill>}>
             <Section>
-                <FieldLabel title="Project Rio’s decoded.hud.json — the live game Scoreboard 1 follows">
+                <FieldLabel title="Project Rio HUD file for Scoreboard 1">
                     HUD file
                 </FieldLabel>
                 <PathField value={path} fallback={resolved && !path ? resolved : defaultPath}
@@ -126,7 +126,7 @@ export function RioHudConnection() {
                 <ErrorLine>{error}</ErrorLine>
                 {/* The one thing a path field cannot show: what WRITES the file
                     it points at. */}
-                <Hint>Project Rio writes this file (decoded.hud.json) while a game is running.</Hint>
+                <Hint>Use broadcast.hud.json from the Rio fork for automatic league games. Use decoded.hud.json for standard games.</Hint>
                 <ToggleRow
                     checked={enabled} onChange={toggle}
                     label="Follow on Scoreboard 1"

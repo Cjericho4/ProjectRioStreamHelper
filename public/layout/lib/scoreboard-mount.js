@@ -1010,7 +1010,8 @@ export function mountScoreboard({ host, sb, size }) {
     const half = g(state, `score.${SB}.half_inning`, '');
     const sourceType = g(state, `score.${SB}.source_type`, '');
     const isCompleted = sourceType === 'completed_api' || g(state, `score.${SB}.game_completed`, false) === true;
-    const isFinal = half === 'Final' || isCompleted;
+    const leagueFinal = !!clubs && g(state, `score.${SB}.clone_session.phase`, '') === 'final';
+    const isFinal = half === 'Final' || isCompleted || leagueFinal;
 
     const d = {
       p1, p2,
@@ -1023,7 +1024,7 @@ export function mountScoreboard({ host, sb, size }) {
       sL: g(state, `score.${SB}.score_left`, 0),
       sR: g(state, `score.${SB}.score_right`, 0),
       inn: g(state, `score.${SB}.inning`, ''),
-      halfShort: half === 'Bottom' ? 'BOT' : half === 'Top' ? 'TOP' : (half || '').toUpperCase(),
+      halfShort: leagueFinal ? 'FINAL' : half === 'Bottom' ? 'BOT' : half === 'Top' ? 'TOP' : (half || '').toUpperCase(),
       isTop: half === 'Top',
       isFinal,
       outs: parseInt(g(state, `score.${SB}.outs`, 0)) || 0,
