@@ -97,12 +97,37 @@ def thumbnail(data, wanted):
         return None
 
 
+def _native_rows(game, doc):
+    clubs = {club.teamId: club for club in (doc.away, doc.home)}
+    rows = []
+    for side in ("away", "home"):
+        picks = [game.get(f"{side}_roster_{i}_native") for i in range(9)]
+        if not all(picks):
+            return None
+        club = clubs.pop(picks[0]["teamId"], None)
+        if club is None:
+            return None
+        roster = {p.playerId: p for p in club.players}
+        players = []
+        for pick in picks:
+            player = roster.pop(pick["playerId"], None)
+            if (not player or pick["teamId"] != club.teamId or pick["club"] != club.abbreviation
+                    or pick["displayName"] != player.displayName or pick["number"] != player.number
+                    or pick["sourceName"] != LookupDicts.CHAR_NAME[player.sourceCharId]):
+                return None
+            players.append({**player.model_dump(exclude_none=True), **pick})
+        rows.append({**club.model_dump(exclude={"players"}, exclude_none=True), "players": players})
+    return rows
+
+
 def live_rows(game, doc, *, allow_final=False):
     """Match in Rio order, before scoreboard orientation or captain promotion."""
     names = LookupDicts.CHAR_NAME
     if (not game or not game.get("game_id") or game.get("event_num") in (None, "") or (game.get("game_over") and not allow_final)
             or game.get("half_inning") not in (0, 1)):
         return None
+    if any(k.endswith("_native") for k in game):
+        return _native_rows(game, doc)
     rows = []
     for side, team in (("away", doc.away), ("home", doc.home)):
         players = []
@@ -135,8 +160,14 @@ class League:
     def project(self, game, swapped):
         if str((game or {}).get("game_id")) != self.game_id:
             return None
-        if self.automatic and game.get("starting_hud_sha256") != self.doc.hudSha256:
-            return None
+        if self.automatic:
+            digest = game.get("starting_hud_sha256")
+            # Interactive drafts have no starting HUD. They require all 18 native identities.
+            if digest == "":
+                if not any(k.endswith("_native") for k in game):
+                    return None
+            elif digest != self.doc.hudSha256:
+                return None
         rows = live_rows(game, self.doc, allow_final=self.automatic)
         if not rows:
             return None

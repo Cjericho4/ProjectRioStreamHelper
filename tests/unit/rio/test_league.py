@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from PIL import Image
 
-from server.rio.league import League, parse, thumbnail
+from server.rio.league import League, PreparedMatchup, parse, thumbnail
 from server.rio.pyrio.lookup import LookupDicts
 
 
@@ -289,3 +289,36 @@ def test_completion_rechecks_matchup(change):
     assert plan.follow(game)
     assert plan.follow(dict(game, **change, game_over=True)) is None
     assert plan.phase == "mismatch"
+
+
+def test_native_art_tracks_player_identity_across_side_and_lineup_swaps():
+    doc, game = matchup()
+    binding = League(21, parse(json.dumps(doc).encode()), {})
+    for actual, scheduled in (("away", "home"), ("home", "away")):
+        club = doc[scheduled]
+        for i, p in enumerate(reversed(club["players"])):
+            key = f"{actual}_roster_{i}_"
+            game[key + "char"] = "DK"
+            game[key + "native"] = dict(
+                playerId=p["playerId"], number=p["number"], displayName=p["displayName"],
+                teamId=club["teamId"], club=club["abbreviation"], sourceName="DK",
+                batting=[2, i % 2, 0, 0], pitching=[i, 0, 0, 0],
+            )
+    out = binding.project(game, True)
+    assert out["teams"][0]["teamId"] == doc["away"]["teamId"]
+    assert out["teams"][1]["players"][3]["playerId"] == doc["home"]["players"][5]["playerId"]
+    assert out["runners"][0] == out["teams"][1]["players"][3]["playerId"]
+    session = PreparedMatchup(binding.doc, {})
+    draft = dict(game, starting_hud_sha256="")
+    assert session.follow(draft) and session.phase == "live"
+    assert session.follow(dict(draft, game_over=True)) and session.phase == "final"
+    assert not session.follow(draft)
+    for digest in ("c"*64, None):
+        assert not PreparedMatchup(binding.doc, {}).follow(dict(game, starting_hud_sha256=digest))
+    row = game["away_roster_0_native"]
+    for key in ("playerId", "teamId", "sourceName", "number", "displayName", "club"):
+        altered = dict(row, **{key: "unexpected"})
+        assert binding.project(dict(game, away_roster_0_native=altered), False) is None
+    del game["away_roster_0_native"]
+    assert not PreparedMatchup(binding.doc, {}).follow(dict(game, starting_hud_sha256=""))
+    assert binding.project(game, False) is None

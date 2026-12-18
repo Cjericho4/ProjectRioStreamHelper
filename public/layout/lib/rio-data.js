@@ -45,9 +45,9 @@
       const native = board?.native_players;
       const pick = native?.[team]?.[index];
       if (!pick || !isHudSource(sb) || board.restored || native.gameId !== String(board.game_id)
-          || !/^\d{2}$/.test(pick.number) || pick.playerId !== 'native-dk-' + pick.number
-          || deepGet(board, `player.${team}.character.${index}.name`) !== 'DK') return null;
-      return { ...pick, name: 'DK #' + pick.number, club: 'DK', imgUrl: charIconUrl('DK') };
+          || !/^[0-9]{1,3}$/.test(pick.number) || !pick.playerId || !pick.teamId || !pick.displayName
+          || deepGet(board, `player.${team}.character.${index}.name`) !== pick.sourceName) return null;
+      return { ...pick, name: pick.displayName + ' #' + pick.number, imgUrl: charIconUrl(pick.sourceName) };
     }
     const name = player.displayName + (player.number ? ' #' + player.number : '');
     return { ...player, name, club: club.abbreviation, color: club.primaryColor, trim: club.secondaryColor,

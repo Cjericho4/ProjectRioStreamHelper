@@ -1,4 +1,5 @@
 import asyncio
+from uuid import UUID, RFC_4122
 import orjson
 from pathlib import Path
 from typing import Callable, Awaitable
@@ -6,6 +7,41 @@ from typing import Callable, Awaitable
 from loguru import logger
 from watchfiles import awatch, Change
 from server.rio.pyrio.stat_file_parser import HudObj
+from server.rio.pyrio.lookup import LookupDicts
+
+
+def _league_id(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        key = UUID(value)
+    except ValueError:
+        return False
+    return key.version == 4 and key.variant == RFC_4122 and str(key) == value
+
+
+def _native_player(row, index, seen, teams, side):
+    pid = row.get("LeaguePlayerID")
+    tid = row.get("LeagueTeamID")
+    name = row.get("LeaguePlayerName")
+    club = row.get("LeagueClub")
+    number = row.get("JerseyNumber")
+    char = row.get("LeagueCharID")
+    if (type(row.get("RosterID")) is not int or row["RosterID"] != index
+            or not _league_id(pid) or pid in seen or not _league_id(tid)
+            or type(char) is not int or char not in LookupDicts.CHAR_NAME
+            or row.get("CharID") not in (char, LookupDicts.CHAR_NAME[char])
+            or not isinstance(number, str) or not 1 <= len(number) <= 3
+            or not number.isascii() or not number.isdigit()
+            or not isinstance(name, str) or not name.strip()
+            or not isinstance(club, str) or not club.strip()
+            or teams.get(side, (tid, club)) != (tid, club)
+            or teams.get(1 - side, (None,))[0] == tid):
+        raise ValueError("Invalid native league roster binding")
+    seen.add(pid)
+    teams[side] = (tid, club)
+    return {"playerId": pid, "teamId": tid, "number": number, "displayName": name,
+            "club": club, "sourceName": LookupDicts.CHAR_NAME[char]}
 
 
 def _norm_hand(val) -> int:
@@ -283,6 +319,7 @@ class HudWatcher:
         }
 
         seen_players = set()
+        teams = {}
         # Roster data using pyrio's RosterObj
         for team_idx in range(2):
             team_name = "away" if team_idx == 0 else "home"
@@ -290,19 +327,12 @@ class HudWatcher:
             for i in range(9):
                 game[f"{team_name}_roster_{i}_char"] = ro.char_id(i)
                 row = hud_data.hud_json.get(f"{team_name.title()} Roster {i}", {})
-                if "LeaguePlayerID" in row or "JerseyNumber" in row:
-                    number = row.get("JerseyNumber")
-                    pid = row.get("LeaguePlayerID")
-                    if (type(row.get("RosterID")) is not int or row["RosterID"] != i or
-                            row.get("CharID") not in (2, "DK") or not isinstance(number, str) or
-                            len(number) != 2 or not number.isascii() or not number.isdigit() or
-                            pid != "native-dk-" + number or pid in seen_players):
-                        raise ValueError("Invalid native DK roster binding")
-                    seen_players.add(pid)
+                if "JerseyNumber" in row or any(k.startswith("League") for k in row):
+                    player = _native_player(row, i, seen_players, teams, team_idx)
                     off = ro.offensive_stats(i) or {}
                     arm = ro.defensive_stats(i) or {}
                     game[f"{team_name}_roster_{i}_native"] = {
-                        "playerId": pid, "number": number,
+                        **player,
                         "batting": [off.get(k, 0) for k in ("At Bats", "Hits", "Homeruns", "RBI")],
                         "pitching": [arm.get(k, 0) for k in ("Pitches Thrown", "Strikeouts", "Hits Allowed", "Earned Runs")],
                     }

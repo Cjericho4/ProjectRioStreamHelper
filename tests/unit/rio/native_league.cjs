@@ -16,18 +16,21 @@ for (const [i, row] of rows.entries()) {
   for (const role of ['batting', 'pitching']) {
     const line = rio.getStatsLineForChar(state, 1, team, i, role);
     assert.equal(line.playerId, row.playerId);
-    assert.equal(line.charName, 'DK #' + row.number);
+    assert.equal(line.charName, row.displayName + ' #' + row.number);
     assert.deepEqual(line.stats.map(s => s.value), row[role]);
   }
 }
 const names = rio.getRosterSlots(state, 1, team, {includeRole:false})
   .filter(s => s.playerId).map(s => s.name);
-assert.deepEqual(names.sort(), ['DK #07', 'DK #42', 'DK #99']);
+assert.deepEqual(names.sort(), ['Away0 #42', 'Away1 #07', 'Away2 #105']);
 const line = rio.getStatsLine(state, 1, team);
 assert.equal(line.role, 'batting');
-assert.equal(line.playerId, 'native-dk-07');
-assert.equal(line.charName, 'DK #07');
+assert.equal(line.playerId, 'aba833ca-259e-46b8-a70e-55ce53e21301');
+assert.equal(line.charName, 'Away1 #07');
 assert.deepEqual(line.stats.slice(0, 2).map(s => s.value), [3, 1]);
+const other = rio.getStatsLineForChar(state, 1, 2, 1);
+assert.equal(other.charName, 'Home1 #07');
+assert.notEqual(other.playerId, line.playerId);
 board.restored = true;
 assert.equal(rio.leaguePlayer(state, 1, team, 0), null);
 board.restored = false;

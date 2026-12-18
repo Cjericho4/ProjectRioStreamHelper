@@ -18,12 +18,15 @@ ROOT = Path(__file__).resolve().parents[3]
 
 def hud():
     data = json.loads((ROOT / "tests/data/hud/game1_start.json").read_bytes())
-    for i, number in enumerate(("42", "07", "99")):
-        row = data[f"Away Roster {i}"]
-        row.update(CharID="DK", RosterID=i, LeaguePlayerID="native-dk-" + number,
-                   JerseyNumber=number)
-        row["Offensive Stats"].update({"At Bats": 3, "Hits": i})
-        row["Defensive Stats"]["Pitches Thrown"] = 8 + i
+    for team, side in enumerate(("Away", "Home")):
+        for i, number in enumerate(("42", "07", "105")):
+            row = data[f"{side} Roster {i}"]
+            row.update(CharID="DK", RosterID=i, LeagueCharID=2, LeagueClub=side.upper(),
+                       LeagueTeamID=f"dd034d7e-9dc9-457e-a16f-b88d5ca2b65{team}",
+                       LeaguePlayerID=f"aba833ca-259e-46b8-a70e-55ce53e213{team}{i}",
+                       LeaguePlayerName=side + str(i), JerseyNumber=number)
+            row["Offensive Stats"].update({"At Bats": 3, "Hits": i})
+            row["Defensive Stats"]["Pitches Thrown"] = 8 + i
     data["Batter Roster Loc"] = 1
     return data
 
@@ -35,13 +38,13 @@ def read_frame(tmp_path, frame):
 
 
 @pytest.mark.parametrize("change", [
-    {"RosterID": 0}, {"CharID": "Mario"}, {"JerseyNumber": "7"},
-    {"LeaguePlayerID": "native-dk-42", "JerseyNumber": "42"},
+    {"RosterID": 0}, {"CharID": "Mario"}, {"JerseyNumber": "1234"}, {"LeagueCharID": 1}, {"LeaguePlayerID": "bad"},
+    {"LeaguePlayerID": "aba833ca-259e-46b8-a70e-55ce53e21300", "JerseyNumber": "42"},
 ])
 def test_reject_wrong_binding(tmp_path, change):
     data = hud()
     data["Away Roster 1"].update(change)
-    with pytest.raises(ValueError, match="native DK"):
+    with pytest.raises(ValueError, match="native league"):
         read_frame(tmp_path, data)
 
 
@@ -75,7 +78,7 @@ async def test_no_shared_character_history(tmp_path, mock_socket):
 async def test_overlay(tmp_path, mock_socket):
     game = read_frame(tmp_path, hud())
     await apply_parsed_game_to_state(Provider.parse_game_data(game), 1)
-    subprocess.run(["node", str(Path(__file__).with_name("native_dk.cjs"))],
+    subprocess.run(["node", str(Path(__file__).with_name("native_league.cjs"))],
                    input=json.dumps({"score": State.state["score"]}), text=True, check=True)
 
 
