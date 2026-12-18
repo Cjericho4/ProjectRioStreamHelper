@@ -324,3 +324,48 @@ def test_native_art_tracks_player_identity_across_side_and_lineup_swaps():
     del game["away_roster_0_native"]
     assert not PreparedMatchup(binding.doc, {}).follow(dict(game, starting_hud_sha256=""))
     assert binding.project(game, False) is None
+
+
+@pytest.mark.parametrize("char", range(54))
+def test_live_positions_follow_identical_characters_across_swaps(char):
+    doc, game = matchup()
+    art = {}
+    for side in ("away", "home"):
+        club = doc[side]
+        game[f"{side}_fielding_positions"] = list(range(9))
+        for i, player in enumerate(club["players"]):
+            digest = hashlib.sha256(player["playerId"].encode()).hexdigest()
+            art[digest] = b"portrait"
+            player.update(sourceCharId=char, displayName=LookupDicts.CHAR_NAME[char], portraitSha256=digest)
+            game[f"{side}_roster_{i}_native"] = dict(
+                teamId=club["teamId"], club=club["abbreviation"], sourceName=LookupDicts.CHAR_NAME[char],
+                displayName=player["displayName"], playerId=player["playerId"], number=player["number"],
+                batting=[9, i, 0, 0], pitching=[i+10, 0, 0, 0])
+    binding = League(21, parse(json.dumps(doc).encode()), art)
+    before = binding.project(game, False)
+    for side in ("away", "home"):
+        first, last = (f"{side}_roster_{i}_native" for i in (0, 8))
+        game[first], game[last] = game[last], game[first]
+        game[f"{side}_fielding_positions"] = ["RF", "P", "1B", "2B", "3B", "SS", "LF", "CF", "C"]
+    game.update(runner_on_first_roster=0, game_over=True, away_captain=8, home_captain=8)
+    after = binding.project(game, True)
+    ids = set()
+    for old, new in zip(before["teams"], reversed(after["teams"])):
+        assert [p["fieldingPosition"] for p in new["players"]] == [8, 0, 2, 3, 4, 5, 6, 7, 1]
+        assert [p["captain"] for p in new["players"]] == [False]*8 + [True]
+        for slot, original in enumerate([8, 1, 2, 3, 4, 5, 6, 7, 0]):
+            player = new["players"][slot]
+            assert player == {**old["players"][original], "fieldingPosition": player["fieldingPosition"],
+                              "captain": slot == 8}
+            ids.add(player["playerId"])
+    assert len(ids) == 18
+    assert after["runners"][0] == before["teams"][0]["players"][8]["playerId"]
+    assert binding.doc.away.players[0].fieldingPosition == 0
+
+
+def test_ambiguous_positions_never_reuse_the_starting_lineup():
+    doc, game = matchup()
+    binding = League(21, parse(json.dumps(doc).encode()), {})
+    game["home_fielding_positions"] = [0, "P", 255, False, "SS", None, -1, "unknown"]
+    rows = binding.project(game, False)["teams"][1]["players"]
+    assert [p["fieldingPosition"] for p in rows] == [None]*4 + [5] + [None]*4

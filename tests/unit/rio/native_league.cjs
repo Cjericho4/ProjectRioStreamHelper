@@ -36,3 +36,12 @@ assert.equal(rio.leaguePlayer(state, 1, team, 0), null);
 board.restored = false;
 board.game_id = 'different';
 assert.equal(rio.leaguePlayer(state, 1, team, 0), null);
+
+for (const rawCaptain of [1, '1']) {
+  board.game_id = board.native_players.gameId;
+  board.player[team].rio_captainIndex = rawCaptain;
+  const slots = rio.getRosterSlots(state, 1, team, {includeRole:false});
+  assert.equal(slots.length, 9);
+  assert.equal(slots[0].playerId, rows[1].playerId);
+  assert.equal(new Set(slots.filter(s => s.playerId).map(s => s.playerId)).size, 3);
+}

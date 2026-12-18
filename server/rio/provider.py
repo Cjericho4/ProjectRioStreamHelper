@@ -9,6 +9,7 @@ from server.rio.pyrio.team_name_algo import team_name
 
 from server.rio import hit_visualizer
 from server.rio.hud_watcher import HudWatcher
+from server.rio.league import live_roles, native_picks, position_name
 from server.rio.resurface import RESURFACE_MAP as _RESURFACE_MAP
 from server.rio.apply import apply_parsed_game_to_state, clear_game_entries
 from server.rio.stats_tracker import StatsTracker
@@ -414,21 +415,7 @@ class RioGameDataProvider:
             return LookupDicts.LOGO.get(v, '')
         return str(v)
 
-    @classmethod
-    def _resolve_position(cls, v) -> str:
-        """Convert a fielding-position value to its abbreviation string.
-
-        Handles both integer ids (API ongoing feed) and abbreviation strings
-        (HUD). Returns '' for None/invalid.
-        """
-        if v is None or v == "":
-            return ''
-        if isinstance(v, bool):
-            return ''
-        if isinstance(v, int):
-            name = LookupDicts.POSITION.get(v, '')
-            return '' if name in ('Inv', 'None') else name
-        return str(v)
+    _resolve_position = staticmethod(position_name)
 
     @classmethod
     def parse_game_data(cls, game_json: dict) -> dict:
@@ -450,10 +437,11 @@ class RioGameDataProvider:
                     cls._resolve_char(game_json[f"{team}_roster_{j}_char"])
                     for j in range(9)
                 ]
-                positions_raw = game_json.get(f"{team}_fielding_positions", [])
+                roles = live_roles(game_json, team)
+                positions = [role["fieldingPosition"] for role in roles]
                 entrant = data["entrants"][i][0]
                 entrant["roster"] = roster
-                native = [game_json.get(f"{team}_roster_{j}_native") for j in range(9)]
+                native = native_picks(game_json, team, roles)
                 if any(native):
                     entrant["native_players"] = native
                 entrant["batting_hands"] = [
@@ -465,21 +453,11 @@ class RioGameDataProvider:
                 entrant["is_starred"] = [
                     game_json.get(f"{team}_roster_{j}_is_starred", False) for j in range(9)
                 ]
-                entrant["positions"] = [
-                    cls._resolve_position(positions_raw[j]) if j < len(positions_raw) else ""
-                    for j in range(9)
-                ]
-                # Position-indexed diamond: index 0=P..8=RF -> roster slot there
-                # (or None). The HUD path supplies it directly via pyrio's
-                # HudObj.defensive_diamond(); the API ongoing feed has no such
-                # field, so derive it from the resolved positions instead.
-                diamond = game_json.get(f"{team}_defensive_diamond")
-                if not isinstance(diamond, list):
-                    diamond = [None] * 9
-                    for slot, pos in enumerate(entrant["positions"]):
-                        idx = LookupDicts.POSITION_INDEX.get(pos)
-                        if idx is not None:
-                            diamond[idx] = slot
+                entrant["positions"] = [cls._resolve_position(p) for p in positions]
+                diamond = [None] * 9
+                for slot, pos in enumerate(positions):
+                    if pos is not None:
+                        diamond[pos] = slot
                 entrant["diamond"] = diamond
                 entrant["captainIndex"] = game_json[f"{team}_captain"]
                 entrant["rioName"] = game_json[f"{team}_player"]
@@ -530,7 +508,8 @@ class RioGameDataProvider:
             data["pitcher"] = field.get("P", "")
             data["pitcher_roster_index"] = diamond_pitcher_slot
             data["batter_hand"] = data["entrants"][batting_idx][0]["batting_hands"][batter_index]
-            data["pitcher_hand"] = fielding_entrant["fielding_hands"][diamond_pitcher_slot]
+            data["pitcher_hand"] = (fielding_entrant["fielding_hands"][diamond_pitcher_slot]
+                                    if diamond_pitcher_slot is not None else None)
 
             data["inning"] = game_json["inning"]
             data["outs"] = game_json["outs"]

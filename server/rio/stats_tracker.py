@@ -134,6 +134,18 @@ class _SbSlot:
     api_ready: bool = False
     fetch_task: asyncio.Task | None = None
 
+    def update_rosters(self, game_json: dict):
+        self.native_slots = {(side, i) for side, team in enumerate(("away", "home"))
+                             for i in range(9) if game_json.get(f"{team}_roster_{i}_native")}
+        # Extract rosters; HUD uses string char names, API uses integer IDs.
+        for team_idx in range(2):
+            team = "away" if team_idx == 0 else "home"
+            raw = [game_json.get(f"{team}_roster_{i}_char", "") for i in range(9)]
+            self.rosters[team_idx] = [
+                LookupDicts.CHAR_NAME.get(c, str(c)) if isinstance(c, int) else str(c or "")
+                for c in raw
+            ]
+
 
 class StatsTracker:
     """Singleton with per-scoreboard stats slots.
@@ -221,16 +233,7 @@ class StatsTracker:
             game_json.get("home_player", ""),
         ]
 
-        slot.native_slots = {(side, i) for side, team in enumerate(("away", "home"))
-                             for i in range(9) if game_json.get(f"{team}_roster_{i}_native")}
-        # Extract rosters; HUD uses string char names, API uses integer IDs.
-        for team_idx in range(2):
-            team = "away" if team_idx == 0 else "home"
-            raw = [game_json.get(f"{team}_roster_{i}_char", "") for i in range(9)]
-            slot.rosters[team_idx] = [
-                LookupDicts.CHAR_NAME.get(c, str(c)) if isinstance(c, int) else str(c or "")
-                for c in raw
-            ]
+        slot.update_rosters(game_json)
 
         logger.info(
             f"[StatsTracker] sb{scoreboard_number} new game: "
@@ -294,6 +297,7 @@ class StatsTracker:
     def on_hud_update(cls, game_json: dict, scoreboard_number: int):
         """Called on each HUD file change. Reads per-character stats."""
         slot = cls._slot(scoreboard_number)
+        slot.update_rosters(game_json)
         for team_idx in range(2):
             team = "away" if team_idx == 0 else "home"
             slot.hud_stats[team_idx] = {}

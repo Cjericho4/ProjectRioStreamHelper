@@ -90,3 +90,32 @@ describe('renderRoster portraits', () => {
         expect(rendering(grid.querySelector('.captain-container img'))).not.toBe('pixelated');
     });
 });
+
+describe('live league positions', () => {
+    it('replaces the badges by player when two copies swap roles and order', () => {
+        const players = [
+            { kind: 'captain', playerId: 'first', number: '00', imgUrl: 'first.png', fieldingPosition: 0 },
+            { kind: 'char', playerId: 'second', number: '08', imgUrl: 'second.png', fieldingPosition: 8 },
+        ];
+        globalThis.RioData.getRosterSlots = () => players;
+        const grid = draw();
+        const firstPortrait = grid.querySelector('[data-player-id="first"] img');
+        const secondPortrait = grid.querySelector('[data-player-id="second"] img');
+        const read = () => [...grid.querySelectorAll('[data-player-id]')].map(el => [
+            el.dataset.playerId, el.querySelector('.roster-number').textContent,
+            el.querySelector('.roster-position')?.textContent, el.querySelector('img').getAttribute('src'),
+        ]);
+        expect(read()).toEqual([['first', '00', 'P', 'first.png'], ['second', '08', 'RF', 'second.png']]);
+        players[0].fieldingPosition = 8;
+        players[1].fieldingPosition = 0;
+        players.reverse();
+        renderRoster(grid, { state: {}, settings: {}, sb: 1, team: 1 });
+        expect(read()).toEqual([['second', '08', 'P', 'second.png'], ['first', '00', 'RF', 'first.png']]);
+        expect(grid.querySelector('[data-player-id="first"] img')).toBe(firstPortrait);
+        expect(grid.querySelector('[data-player-id="second"] img')).toBe(secondPortrait);
+        players[0].fieldingPosition = null;
+        renderRoster(grid, { state: {}, settings: {}, sb: 1, team: 1 });
+        expect(read()[0]).toEqual(['second', '08', undefined, 'second.png']);
+        expect(grid.querySelectorAll('.roster-position')).toHaveLength(1);
+    });
+});

@@ -92,3 +92,38 @@ async def test_disconnect_clears_both_live_and_cached_bindings(tmp_path, mock_so
     assert deep_get(State.state, "score.1.native_players") is None
     assert Provider.current_game is None
     assert Provider._raw_game is None
+
+
+@pytest.mark.parametrize("numeric", [True, False])
+async def test_native_pitcher_switch_keeps_separate_lines(tmp_path, mock_socket, numeric):
+    data = hud()
+    for i, name in enumerate(("P", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF")):
+        data[f"Home Roster {i}"]["Fielding Position"] = i if numeric else name
+    for slot in (0, 2):
+        if slot:
+            data["Home Roster 0"]["Fielding Position"] = 2 if numeric else "1B"
+            data["Home Roster 2"]["Fielding Position"] = 0 if numeric else "P"
+        game = read_frame(tmp_path, data)
+        parsed = Provider.parse_game_data(game)
+        await apply_parsed_game_to_state(parsed, 1)
+        board = deep_get(State.state, "score.1")
+        players = board["native_players"]["2"]
+        assert board["pitcher_roster_index"] == slot
+        assert [p["fieldingPosition"] for p in players[:3]] == ([0, 1, 2] if not slot else [2, 1, 0])
+        assert [p["pitching"][0] for p in players[:3]] == [8, 9, 10]
+        assert players[slot]["number"] == ("105" if slot else "42")
+
+
+async def test_public_history_does_not_follow_the_old_slot(tmp_path, mock_socket):
+    game = read_frame(tmp_path, hud())
+    game.update(away_player="", home_player="", away_roster_3_char="DK")
+    await StatsTracker.on_new_game(game, 1)
+    await State.Set("score.1.player.1.rioName", "Pinned")
+    StatsTracker._slots[1].api_index[("Pinned", "DK")] = pd.Series({"Batting_summary_hits": 21})
+    for field in ("native", "offensive", "defensive"):
+        left, right = f"away_roster_1_{field}", f"away_roster_3_{field}"
+        game[right], game[left] = game[left], game.get(right)
+    StatsTracker.on_hud_update(game, 1)
+    await StatsTracker.push_stats_to_state(1, sides_swapped=False)
+    hits = [deep_get(State.state, f"score.1.stats.1.character.{i}.api.batting")["hits"] for i in range(4)]
+    assert hits == [0, 21, 0, 0]

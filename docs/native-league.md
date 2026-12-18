@@ -30,3 +30,17 @@ The public character history groups duplicate characters by user.
 Exclude that history for each bound player.
 
 Run python -m pytest tests/unit/rio with Node on PATH.
+
+## Check a lineup change
+
+1. Draft two copies of a character on each team. Give each player a unique ID.
+2. Exchange the two batting slots. Exchange the pitcher and right fielder.
+3. Check the position at the top right of each roster portrait. Check the jersey number at the bottom left.
+4. Check the active cards. Only the new pitcher must receive credit for the next pitch.
+5. Check each runner after a hit. Check both teams again at Final.
+
+The package supplies identity and artwork. Rio supplies the current roster slot, field position and captain.
+The roster shows the captain first. This display order does not change the batting order.
+The live field uses indexes 0 through 8 for P, C, 1B, 2B, 3B, SS, LF, CF and RF.
+A missing or disputed position has no badge. Do not infer it from the starting lineup.
+Clubs can share a number. Use the player ID to match a portrait or a stat line.

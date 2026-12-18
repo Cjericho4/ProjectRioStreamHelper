@@ -97,11 +97,52 @@ def thumbnail(data, wanted):
         return None
 
 
+def position_name(value):
+    if type(value) is int:
+        value = LookupDicts.POSITION.get(value)
+    return value if isinstance(value, str) and value in LookupDicts.POSITION_INDEX else ""
+
+
+def live_positions(game, side):
+    """Resolve each batting slot to one uncontested field position."""
+    raw = game.get(f"{side}_fielding_positions")
+    slots = [None] * 9
+    if isinstance(raw, (list, tuple)) and raw:
+        for i, value in enumerate(raw[:9]):
+            slots[i] = LookupDicts.POSITION_INDEX.get(position_name(value))
+    else:
+        diamond = game.get(f"{side}_defensive_diamond")
+        if isinstance(diamond, list):
+            for pos, slot in enumerate(diamond[:9]):
+                if type(slot) is int and 0 <= slot < 9 and diamond.count(slot) == 1:
+                    slots[slot] = pos
+    return [pos if slots.count(pos) == 1 else None for pos in slots]
+
+
+def live_roles(game, side):
+    captain = game.get(f"{side}_captain")
+    roles = []
+    for i, position in enumerate(live_positions(game, side)):
+        role = {"fieldingPosition": position}
+        if type(captain) is int and 0 <= captain < 9:
+            role["captain"] = i == captain
+        roles.append(role)
+    return roles
+
+
+def native_picks(game, side, roles):
+    picks = []
+    for i, role in enumerate(roles):
+        pick = game.get(f"{side}_roster_{i}_native")
+        picks.append({**pick, **role} if pick else None)
+    return picks
+
+
 def _native_rows(game, doc):
     clubs = {club.teamId: club for club in (doc.away, doc.home)}
     rows = []
     for side in ("away", "home"):
-        picks = [game.get(f"{side}_roster_{i}_native") for i in range(9)]
+        picks = native_picks(game, side, live_roles(game, side))
         if not all(picks):
             return None
         club = clubs.pop(picks[0]["teamId"], None)
@@ -131,6 +172,7 @@ def live_rows(game, doc, *, allow_final=False):
     rows = []
     for side, team in (("away", doc.away), ("home", doc.home)):
         players = []
+        roles = live_roles(game, side)
         for i, player in enumerate(team.players):
             prefix = f"{side}_roster_{i}_"
             slot = game.get(prefix + "char")
@@ -143,6 +185,7 @@ def live_rows(game, doc, *, allow_final=False):
             players.append({
                 **player.model_dump(exclude_none=True),
                 "sourceName": names[player.sourceCharId],
+                **roles[i],
                 "batting": [off.get(k, 0) for k in ("At Bats", "Hits", "Homeruns", "RBI")],
                 "pitching": [defense.get(k, 0) for k in ("Pitches Thrown", "Strikeouts", "Hits Allowed", "Earned Runs")],
             })

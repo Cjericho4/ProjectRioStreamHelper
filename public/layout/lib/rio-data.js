@@ -186,8 +186,10 @@
     const player = deepGet(state, `score.${sb}.player.${team}`);
     if (!player) return [];
 
-    const captainIndex = player.rio_captainIndex;
-    const hasCaptain = captainIndex != null && captainIndex >= 0 && captainIndex <= 8;
+    const rawCaptain = player.rio_captainIndex;
+    const captainIndex = typeof rawCaptain === 'string' && /^[0-8]$/.test(rawCaptain)
+      ? Number(rawCaptain) : rawCaptain;
+    const hasCaptain = Number.isInteger(captainIndex) && captainIndex >= 0 && captainIndex <= 8;
 
     const slots = [];
 

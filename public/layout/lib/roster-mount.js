@@ -22,6 +22,8 @@ const ROW_H = 60;
 const GAP = 4;
 const PAD = 8;
 
+const POSITIONS = ['P', 'C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF'];
+
 const SLOT_CLASS = {
   captain: 'captain-container',
   char: 'character-container',
@@ -44,6 +46,11 @@ const CSS = `
   position: absolute; bottom: 0; left: 0; padding: 1px 4px;
   border: 2px solid; border-radius: 5px; color: white;
   font: bold 14px/1.1 sans-serif; text-shadow: 0 1px 2px black, 0 0 3px black;
+}
+.roster-position {
+  position: absolute; top: 0; right: 0; padding: 2px 4px;
+  background: #101827ed; color: white; border-radius: 4px;
+  font: bold 12px/1.1 sans-serif;
 }
 .superstar-badge {
   position: absolute; bottom: -4px; right: -4px; width: 24px; height: 24px;
@@ -109,7 +116,7 @@ export function renderRoster(container, { state, settings, sb, team }) {
   if (!container) return;
   container.classList.add('roster-container');
   const { deepGet } = OverlayBase;
-  container.innerHTML = '';
+  const cells = new Map(Array.from(container.children, cell => [cell.dataset.playerId, cell]));
 
   // settingOn, not `!== false` — see the note in scoreboard-mount's readToggles.
   const on = OverlayBase.settingOn;
@@ -145,9 +152,13 @@ export function renderRoster(container, { state, settings, sb, team }) {
 
   // Assign explicit grid positions to row-spanning items.
   let trailingCol = 5;
-  for (const slot of slots) {
-    const div = document.createElement('div');
+  for (const [index, slot] of slots.entries()) {
+    const existing = slot.playerId && cells.get(slot.playerId);
+    const div = existing || document.createElement('div');
+    if (slot.playerId) div.dataset.playerId = slot.playerId;
     div.className = SLOT_CLASS[slot.kind];
+    div.style.gridColumn = '';
+    div.style.gridRow = '';
     if (slot.kind === 'captain') {
       div.style.gridColumn = '1';
       div.style.gridRow = '1 / 3';
@@ -156,10 +167,14 @@ export function renderRoster(container, { state, settings, sb, team }) {
       div.style.gridColumn = String(trailingCol);
       div.style.gridRow = '1 / 3';
     }
-    const img = document.createElement('img');
-    img.src = slot.imgUrl;
-    img.onerror = () => img.style.display = 'none';
-    div.appendChild(img);
+    const img = div.firstElementChild || document.createElement('img');
+    if (img.getAttribute('src') !== slot.imgUrl || img.style.display === 'none') {
+      img.style.display = '';
+      img.onerror = () => img.style.display = 'none';
+      img.src = slot.imgUrl;
+    }
+    if (!img.parentElement) div.appendChild(img);
+    while (div.childElementCount > 1) div.lastElementChild.remove();
     if (slot.playerId && slot.number) {
       const badge = document.createElement('span');
       badge.className = 'roster-number';
@@ -167,6 +182,13 @@ export function renderRoster(container, { state, settings, sb, team }) {
       badge.style.borderColor = slot.trim;
       badge.textContent = slot.number;
       div.appendChild(badge);
+      const position = POSITIONS[slot.fieldingPosition];
+      if (position) {
+        const label = document.createElement('span');
+        label.className = 'roster-position';
+        label.textContent = position;
+        div.appendChild(label);
+      }
     }
     if (showSuperstars && slot.isStarred) {
       const badge = document.createElement('img');
@@ -176,8 +198,10 @@ export function renderRoster(container, { state, settings, sb, team }) {
         : 'superstar-badge';
       div.appendChild(badge);
     }
-    container.appendChild(div);
+    const current = container.children[index];
+    if (current !== div) container.insertBefore(div, current || null);
   }
+  while (container.childElementCount > slots.length) container.lastElementChild.remove();
 }
 
 /*
