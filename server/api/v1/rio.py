@@ -261,7 +261,8 @@ async def import_league(manifest: UploadFile, game_id: str | None = None, prepar
         binding = league.League(game_id, doc, art)
         frame = provider._league_frame
         if (1 not in provider._hud_targets or provider._feed_released or
-                not provider._raw_game or not binding.project(frame, False)):
+                not provider._raw_game or not frame or frame.get("game_over") or
+                not binding.project(frame, False)):
             raise HTTPException(409, "Wait for a live pitch and check both lineups.")
         provider.prepared = None
         provider.league = binding

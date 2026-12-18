@@ -160,15 +160,16 @@ class League:
     def project(self, game, swapped):
         if str((game or {}).get("game_id")) != self.game_id:
             return None
+        native = any(k.endswith("_native") for k in game)
         if self.automatic:
             digest = game.get("starting_hud_sha256")
             # Interactive drafts have no starting HUD. They require all 18 native identities.
             if digest == "":
-                if not any(k.endswith("_native") for k in game):
+                if not native:
                     return None
             elif digest != self.doc.hudSha256:
                 return None
-        rows = live_rows(game, self.doc, allow_final=self.automatic)
+        rows = live_rows(game, self.doc, allow_final=self.automatic or native)
         if not rows:
             return None
         for team in rows:

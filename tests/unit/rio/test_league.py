@@ -308,6 +308,8 @@ def test_native_art_tracks_player_identity_across_side_and_lineup_swaps():
     assert out["teams"][0]["teamId"] == doc["away"]["teamId"]
     assert out["teams"][1]["players"][3]["playerId"] == doc["home"]["players"][5]["playerId"]
     assert out["runners"][0] == out["teams"][1]["players"][3]["playerId"]
+    assert binding.project(dict(game, game_over=True), False)["teams"][0]["players"][3] == out["teams"][1]["players"][3]
+    assert not binding.project(dict(game, game_over=True, game_id=22), False)
     session = PreparedMatchup(binding.doc, {})
     draft = dict(game, starting_hud_sha256="")
     assert session.follow(draft) and session.phase == "live"
