@@ -1,0 +1,91 @@
+from pathlib import Path
+import json
+import shutil
+import subprocess
+
+import pandas as pd
+import pytest
+
+from server.rio.apply import apply_parsed_game_to_state
+from server.rio.hud_watcher import HudWatcher
+from server.rio.provider import RioGameDataProvider as Provider
+from server.rio.stats_tracker import StatsTracker
+from server.state import State
+from server.utils.deep_dict import deep_get
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def hud():
+    data = json.loads((ROOT / "tests/data/hud/game1_start.json").read_bytes())
+    for i, number in enumerate(("42", "07", "99")):
+        row = data[f"Away Roster {i}"]
+        row.update(CharID="DK", RosterID=i, LeaguePlayerID="native-dk-" + number,
+                   JerseyNumber=number)
+        row["Offensive Stats"].update({"At Bats": 3, "Hits": i})
+        row["Defensive Stats"]["Pitches Thrown"] = 8 + i
+    data["Batter Roster Loc"] = 1
+    return data
+
+
+def read_frame(tmp_path, frame):
+    path = tmp_path / "broadcast.hud.json"
+    path.write_text(json.dumps({"format": "rio-broadcast-v1", "phase": "frame", "hud": frame}))
+    return HudWatcher(path, None)._read_and_parse()
+
+
+@pytest.mark.parametrize("change", [
+    {"RosterID": 0}, {"CharID": "Mario"}, {"JerseyNumber": "7"},
+    {"LeaguePlayerID": "native-dk-42", "JerseyNumber": "42"},
+])
+def test_reject_wrong_binding(tmp_path, change):
+    data = hud()
+    data["Away Roster 1"].update(change)
+    with pytest.raises(ValueError, match="native DK"):
+        read_frame(tmp_path, data)
+
+
+async def test_swaps_and_unbound_game(tmp_path, mock_socket):
+    game = read_frame(tmp_path, hud())
+    parsed = Provider.parse_game_data(game)
+    await apply_parsed_game_to_state(Provider._orient_copy(parsed), 1, home_team=1)
+    assert deep_get(State.state, "score.1.native_players.2")[1]["number"] == "07"
+    await Provider._swap_current_state_sides(1)
+    players = deep_get(State.state, "score.1.native_players.1")
+    assert [p["batting"][1] for p in players[:3]] == [0, 1, 2]
+    assert [p["pitching"][0] for p in players[:3]] == [8, 9, 10]
+    plain = {k: v for k, v in game.items() if not k.endswith("_native")}
+    await apply_parsed_game_to_state(Provider.parse_game_data(plain), 1)
+    assert deep_get(State.state, "score.1.native_players") is None
+
+
+async def test_no_shared_character_history(tmp_path, mock_socket):
+    game = read_frame(tmp_path, hud())
+    game.update(away_player="", home_player="", away_roster_3_char="DK")
+    await StatsTracker.on_new_game(game, 1)
+    await State.Set("score.1.player.2.rioName", "Pinned")
+    StatsTracker._slots[1].api_index[("Pinned", "DK")] = pd.Series({"Batting_summary_hits": 21})
+    await StatsTracker.push_stats_to_state(1, sides_swapped=True)
+    hits = [deep_get(State.state, f"score.1.stats.2.character.{i}.api.batting")["hits"]
+            for i in range(4)]
+    assert hits == [0, 0, 0, 21]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node for overlay JS")
+async def test_overlay(tmp_path, mock_socket):
+    game = read_frame(tmp_path, hud())
+    await apply_parsed_game_to_state(Provider.parse_game_data(game), 1)
+    subprocess.run(["node", str(Path(__file__).with_name("native_dk.cjs"))],
+                   input=json.dumps({"score": State.state["score"]}), text=True, check=True)
+
+
+async def test_disconnect_clears_both_live_and_cached_bindings(tmp_path, mock_socket, monkeypatch):
+    game = read_frame(tmp_path, hud())
+    monkeypatch.setattr(Provider, "_hud_targets", [1])
+    monkeypatch.setattr("server.rio.stats_tracker._resolve_stats_tag", lambda sb: None)
+    await Provider._on_hud_game_update(game)
+    assert deep_get(State.state, "score.1.native_players.1")[1]["number"] == "07"
+    await Provider._invalidate_league("disconnected")
+    assert deep_get(State.state, "score.1.native_players") is None
+    assert Provider.current_game is None
+    assert Provider._raw_game is None

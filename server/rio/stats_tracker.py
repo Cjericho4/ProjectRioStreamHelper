@@ -128,6 +128,7 @@ class _SbSlot:
     api_stats: pd.DataFrame = field(default_factory=pd.DataFrame)
     rosters: dict[int, list[str]] = field(default_factory=dict)  # team_idx -> [9 chars]
     players: list[str] = field(default_factory=lambda: ["", ""])  # [away, home]
+    native_slots: set[tuple[int, int]] = field(default_factory=set)
     hud_stats: dict[int, dict] = field(default_factory=dict)
     sides_swapped: bool = False
     api_ready: bool = False
@@ -220,6 +221,8 @@ class StatsTracker:
             game_json.get("home_player", ""),
         ]
 
+        slot.native_slots = {(side, i) for side, team in enumerate(("away", "home"))
+                             for i in range(9) if game_json.get(f"{team}_roster_{i}_native")}
         # Extract rosters; HUD uses string char names, API uses integer IDs.
         for team_idx in range(2):
             team = "away" if team_idx == 0 else "home"
@@ -367,7 +370,8 @@ class StatsTracker:
 
                 prefix = f"{sb}.stats.{team_num}.character.{char_idx}"
 
-                api_row = slot.api_index.get((username, char_name))
+                api_row = (None if (data_team, char_idx) in slot.native_slots else
+                           slot.api_index.get((username, char_name)))
                 api_batting = _extract_api_batting(api_row) if api_row is not None else _empty_batting()
                 api_pitching = _extract_api_pitching(api_row) if api_row is not None else _empty_pitching()
 

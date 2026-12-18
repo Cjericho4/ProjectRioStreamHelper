@@ -40,7 +40,15 @@
   function leaguePlayer(state, sb, team, index) {
     const club = matchup(state, sb)?.teams[team - 1];
     const player = club?.players[index];
-    if (!player) return null;
+    if (!player) {
+      const board = deepGet(state, `score.${sb}`);
+      const native = board?.native_players;
+      const pick = native?.[team]?.[index];
+      if (!pick || !isHudSource(sb) || board.restored || native.gameId !== String(board.game_id)
+          || !/^\d{2}$/.test(pick.number) || pick.playerId !== 'native-dk-' + pick.number
+          || deepGet(board, `player.${team}.character.${index}.name`) !== 'DK') return null;
+      return { ...pick, name: 'DK #' + pick.number, club: 'DK', imgUrl: charIconUrl('DK') };
+    }
     const name = player.displayName + (player.number ? ' #' + player.number : '');
     return { ...player, name, club: club.abbreviation, color: club.primaryColor, trim: club.secondaryColor,
       imgUrl: artUrl(player.portraitSha256) || charIconUrl(player.sourceName) };
@@ -259,7 +267,8 @@
     const rosterIdx = role === 'batting'
       ? deepGet(state, `score.${sb}.batter_roster_index`)
       : deepGet(state, `score.${sb}.pitcher_roster_index`);
-    if (matchup(state, sb) && !(Number.isInteger(rosterIdx) && rosterIdx >= 0 && rosterIdx < 9)) return null;
+    if ((matchup(state, sb) || deepGet(state, `score.${sb}.native_players`))
+        && !(Number.isInteger(rosterIdx) && rosterIdx >= 0 && rosterIdx < 9)) return null;
     const charIndex = (rosterIdx != null && rosterIdx >= 0)
       ? rosterIdx
       : findCharIndex(state, sb, team, charName);

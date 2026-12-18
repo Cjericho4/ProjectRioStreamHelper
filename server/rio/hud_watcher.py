@@ -282,12 +282,30 @@ class HudWatcher:
             "game_over": HudWatcher._game_over(hud_data),
         }
 
+        seen_players = set()
         # Roster data using pyrio's RosterObj
         for team_idx in range(2):
             team_name = "away" if team_idx == 0 else "home"
             ro = hud_data.roster_obj(team_idx)
             for i in range(9):
                 game[f"{team_name}_roster_{i}_char"] = ro.char_id(i)
+                row = hud_data.hud_json.get(f"{team_name.title()} Roster {i}", {})
+                if "LeaguePlayerID" in row or "JerseyNumber" in row:
+                    number = row.get("JerseyNumber")
+                    pid = row.get("LeaguePlayerID")
+                    if (type(row.get("RosterID")) is not int or row["RosterID"] != i or
+                            row.get("CharID") not in (2, "DK") or not isinstance(number, str) or
+                            len(number) != 2 or not number.isascii() or not number.isdigit() or
+                            pid != "native-dk-" + number or pid in seen_players):
+                        raise ValueError("Invalid native DK roster binding")
+                    seen_players.add(pid)
+                    off = ro.offensive_stats(i) or {}
+                    arm = ro.defensive_stats(i) or {}
+                    game[f"{team_name}_roster_{i}_native"] = {
+                        "playerId": pid, "number": number,
+                        "batting": [off.get(k, 0) for k in ("At Bats", "Hits", "Homeruns", "RBI")],
+                        "pitching": [arm.get(k, 0) for k in ("Pitches Thrown", "Strikeouts", "Hits Allowed", "Earned Runs")],
+                    }
                 game[f"{team_name}_roster_{i}_batting_hand"] = _norm_hand(ro.batting_hand(i))
                 game[f"{team_name}_roster_{i}_fielding_hand"] = _norm_hand(ro.fielding_hand(i))
                 game[f"{team_name}_roster_{i}_is_starred"] = ro.is_starred(i)

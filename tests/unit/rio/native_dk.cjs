@@ -1,0 +1,35 @@
+const assert = require('node:assert/strict');
+const state = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+global.window = {};
+global.OverlayBase = {
+  settings: {project_rio: {hud_enabled: true}},
+  charId: name => name === 'DK' ? 2 : 0, BASE_URL: '',
+  deepGet: (obj, path, d) => path.split('.').reduce((v, k) => v?.[k], obj) ?? d,
+};
+require('../../../public/layout/lib/rio-data.js');
+const rio = window.RioData;
+const board = state.score[1];
+const team = board.native_players[1].length ? 1 : 2;
+const rows = board.native_players[team];
+for (const [i, row] of rows.entries()) {
+  if (!row) continue;
+  for (const role of ['batting', 'pitching']) {
+    const line = rio.getStatsLineForChar(state, 1, team, i, role);
+    assert.equal(line.playerId, row.playerId);
+    assert.equal(line.charName, 'DK #' + row.number);
+    assert.deepEqual(line.stats.map(s => s.value), row[role]);
+  }
+}
+const names = rio.getRosterSlots(state, 1, team, {includeRole:false})
+  .filter(s => s.playerId).map(s => s.name);
+assert.deepEqual(names.sort(), ['DK #07', 'DK #42', 'DK #99']);
+const line = rio.getStatsLine(state, 1, team);
+assert.equal(line.role, 'batting');
+assert.equal(line.playerId, 'native-dk-07');
+assert.equal(line.charName, 'DK #07');
+assert.deepEqual(line.stats.slice(0, 2).map(s => s.value), [3, 1]);
+board.restored = true;
+assert.equal(rio.leaguePlayer(state, 1, team, 0), null);
+board.restored = false;
+board.game_id = 'different';
+assert.equal(rio.leaguePlayer(state, 1, team, 0), null);

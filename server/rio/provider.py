@@ -285,9 +285,18 @@ class RioGameDataProvider:
             await cls._on_hud_game_update(game)
 
     @classmethod
+    async def _clear_native_players(cls):
+        entries = [(f"score.{sb}.native_players", None) for sb in cls._hud_targets
+                   if deep_get(State.state, f"score.{sb}.native_players")]
+        if entries:
+            cls._raw_game = cls.current_game = None
+            await State.SetBatch(entries)
+
+    @classmethod
     async def _invalidate_league(cls, phase=None):
         async with cls._lock():
             cls._league_frame = None
+            await cls._clear_native_players()
             if cls.league or cls.prepared:
                 cls.league = None
                 cls._raw_game = cls.current_game = None
@@ -310,6 +319,7 @@ class RioGameDataProvider:
             cls.hud_watcher = None
         async with cls._lock():
             cls._league_frame = None
+            await cls._clear_native_players()
             if cls.league or cls.prepared:
                 cls.league = cls.prepared = None
                 await cls.publish_league_status()
@@ -443,6 +453,9 @@ class RioGameDataProvider:
                 positions_raw = game_json.get(f"{team}_fielding_positions", [])
                 entrant = data["entrants"][i][0]
                 entrant["roster"] = roster
+                native = [game_json.get(f"{team}_roster_{j}_native") for j in range(9)]
+                if any(native):
+                    entrant["native_players"] = native
                 entrant["batting_hands"] = [
                     game_json.get(f"{team}_roster_{j}_batting_hand", 0) for j in range(9)
                 ]
@@ -1196,6 +1209,11 @@ class RioGameDataProvider:
             (f"score.{sb}.home_team", 1 if int(sc.get("home_team", 2) or 2) == 2 else 2),
             (f"score.{sb}.side_reason", "manual"),
         ]
+        native = sc.get("native_players")
+        if native:
+            entries.append((f"score.{sb}.native_players", {
+                **native, "1": native["2"], "2": native["1"],
+            }))
         await State.SetBatch(entries)
         await State.Save()
 
