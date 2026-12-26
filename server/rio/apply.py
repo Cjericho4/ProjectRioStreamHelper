@@ -147,6 +147,8 @@ async def apply_parsed_game_to_state(parsed: dict, scoreboard_number: int, home_
                    Mirrored to score.{N}.side_reason for the UI/overlays.
     """
     sb = f"score.{scoreboard_number}"
+    # Nobody is on base once the game is over, but the last frame still has its runners.
+    game_over = bool(parsed.get("game_over", False))
 
     entrants = parsed.get("entrants", [[{}], [{}]])
     left = entrants[0][0] if entrants[0] else {}
@@ -175,6 +177,9 @@ async def apply_parsed_game_to_state(parsed: dict, scoreboard_number: int, home_
         (f"{sb}.runner1Name", parsed.get("runner1Name", "")),
         (f"{sb}.runner2Name", parsed.get("runner2Name", "")),
         (f"{sb}.runner3Name", parsed.get("runner3Name", "")),
+        (f"{sb}.runner1_roster_index", -1 if game_over else parsed.get("runner1_roster_index", -1)),
+        (f"{sb}.runner2_roster_index", -1 if game_over else parsed.get("runner2_roster_index", -1)),
+        (f"{sb}.runner3_roster_index", -1 if game_over else parsed.get("runner3_roster_index", -1)),
 
         # All 9 fielding positions from the same diamond lookup.
         # Pitcher is also stored at score.{N}.pitcher for the DiamondPanel
@@ -220,7 +225,7 @@ async def apply_parsed_game_to_state(parsed: dict, scoreboard_number: int, home_
         # game that ends either drops out of the ongoing feed
         # (`live_following`) or reappears as a completed record
         # (`game_completed`). Hence the False default rather than a carry-over.
-        (f"{sb}.game_over", bool(parsed.get("game_over", False))),
+        (f"{sb}.game_over", game_over),
 
         # A FRAME IS A FEED, SO THIS BOARD IS BEING FOLLOWED. `live_following` is
         # written False by the API pool when a followed game leaves the ongoing
@@ -449,6 +454,9 @@ async def apply_completed_game_to_state(game: dict, scoreboard_number: int, side
         (f"{sb}.runner1Name", ""),
         (f"{sb}.runner2Name", ""),
         (f"{sb}.runner3Name", ""),
+        (f"{sb}.runner1_roster_index", -1),
+        (f"{sb}.runner2_roster_index", -1),
+        (f"{sb}.runner3_roster_index", -1),
 
         # Clear in-play display state that completed games don't provide.
         # Without these, the previous live game's values bleed through.
@@ -544,6 +552,9 @@ def clear_game_entries(scoreboard_number: int) -> list[tuple]:
         (f"{base}.runner1Name", ""),
         (f"{base}.runner2Name", ""),
         (f"{base}.runner3Name", ""),
+        (f"{base}.runner1_roster_index", -1),
+        (f"{base}.runner2_roster_index", -1),
+        (f"{base}.runner3_roster_index", -1),
         (f"{base}.batter", ""),
         (f"{base}.pitcher", ""),
         (f"{base}.play", None),

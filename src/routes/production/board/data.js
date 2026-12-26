@@ -209,6 +209,7 @@ export function useBoardDesk(sb) {
         const entries = [
             ['cbRioRunnerOn1', false], ['cbRioRunnerOn2', false], ['cbRioRunnerOn3', false],
             ['runner1Name', ''], ['runner2Name', ''], ['runner3Name', ''],
+            ['runner1_roster_index', -1], ['runner2_roster_index', -1], ['runner3_roster_index', -1],
             ['batter', ''], ['pitcher', ''],
         ];
         for (const pos of ['C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF']) {

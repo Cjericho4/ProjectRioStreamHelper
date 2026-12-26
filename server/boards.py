@@ -134,6 +134,7 @@ async def mark_restored() -> None:
         if not deep_get(State.state, f"score.{sb}.game_id"):
             continue
         entries.append((f"score.{sb}.{RESTORED_KEY}", True))
+        entries.extend((f"score.{sb}.runner{base}_roster_index", -1) for base in (1, 2, 3))
         # HOW OLD, in the board's own terms — the difference between "that is last
         # night's, clear it" and a status the producer can only wonder about.
         #

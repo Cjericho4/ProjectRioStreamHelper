@@ -197,3 +197,16 @@ def test_get_msb_team_name_returns_string():
 
 def test_get_msb_team_name_bad_index_returns_empty():
     assert P._get_msb_team_name(["Mario"], 99) == ""
+
+
+@pytest.mark.parametrize("loc", [None, True, False, -1, 9, 1.0, "1", {}])
+def test_runner_slot_rejects_invalid_locations_without_losing_a_supplied_name(loc):
+    data = P.parse_game_data(make_game(runner_on_first_roster=loc, runner_1b_name="Wario"))
+    assert data["runner1_roster_index"] == -1
+    assert data["runner1Name"] == "Wario"
+
+
+def test_empty_base_ignores_old_runner_slot():
+    data = P.parse_game_data(make_game(runner_on_first=False, runner_on_first_roster=0))
+    assert data["runner1_roster_index"] == -1
+    assert data["runner1Name"] == ""

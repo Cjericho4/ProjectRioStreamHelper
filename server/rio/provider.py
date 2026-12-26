@@ -484,25 +484,19 @@ class RioGameDataProvider:
             data["strikes"] = game_json.get("strikes", 0)
             data["balls"] = game_json.get("balls", 0)
 
-            data["runnerOn1"] = game_json["runner_on_first"]
-            data["runnerOn2"] = game_json["runner_on_second"]
-            data["runnerOn3"] = game_json["runner_on_third"]
-
-            # Runner names: resolve from the batting team's roster + per-base
-            # roster index. Works for both HUD and API ongoing feeds (the API no
-            # longer ships runner_*_name strings). Falls back to any name string
-            # the source did provide.
             batting_roster = data["entrants"][batting_idx][0]["roster"]
-
-            def _runner_name(base_word: str, base_num: int) -> str:
-                loc = game_json.get(f"runner_on_{base_word}_roster")
-                if isinstance(loc, int) and 0 <= loc < len(batting_roster):
-                    return batting_roster[loc]
-                return cls._resolve_char(game_json.get(f"runner_{base_num}b_name", ""))
-
-            data["runner1Name"] = _runner_name("first", 1) if data["runnerOn1"] else ""
-            data["runner2Name"] = _runner_name("second", 2) if data["runnerOn2"] else ""
-            data["runner3Name"] = _runner_name("third", 3) if data["runnerOn3"] else ""
+            for base, word in enumerate(("first", "second", "third"), 1):
+                occupied = game_json[f"runner_on_{word}"]
+                loc = game_json.get(f"runner_on_{word}_roster")
+                slot = loc if occupied and type(loc) is int and 0 <= loc < min(9, len(batting_roster)) else -1
+                name = ""
+                if slot >= 0:
+                    name = batting_roster[slot]
+                elif occupied:
+                    name = cls._resolve_char(game_json.get(f"runner_{base}b_name", ""))
+                data[f"runnerOn{base}"] = occupied
+                data[f"runner{base}Name"] = name
+                data[f"runner{base}_roster_index"] = slot
 
             # Game-level metadata (now available from both HUD and ongoing API).
             data["star_chance"] = bool(game_json.get("star_chance", False))
