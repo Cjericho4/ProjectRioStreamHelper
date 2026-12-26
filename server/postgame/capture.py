@@ -49,6 +49,7 @@ from server.postgame import contacts as postgame_contacts, files as postgame_fil
 from server.match import Match
 from server.postgame.files import norm_game_id
 from server.rio import stats_api
+from server.rio.apply import final_entries
 from pyrio import Game, Side, to_jsonable
 from server.state import State
 from server.utils.deep_dict import deep_get
@@ -215,23 +216,15 @@ class PostGame:
 
         Only the board's OWN game: a file picked by hand may be another game
         entirely, and its score does not belong on whatever the board is showing.
-        `half_inning = "Final"` is what every overlay reads as final (the same
-        value the completed-game applier writes); the next game's first frame
-        overwrites all of it.
+        A frame of this game that arrives after the capture keeps the final
+        (`_captured_final_entries` in server/rio/apply.py).
         """
         if not board_game_id or payload.get("gameId") != norm_game_id(board_game_id):
             return []
         t1, t2 = payload["teamNums"]["1"], payload["teamNums"]["2"]
         lines = payload.get("linescore") or {}
-        base = f"score.{sb}"
-        return [
-            (f"{base}.score_left", (game.away if t1 == 0 else game.home).score),
-            (f"{base}.score_right", (game.away if t2 == 0 else game.home).score),
-            (f"{base}.away_linescore", lines.get("1") or []),
-            (f"{base}.home_linescore", lines.get("2") or []),
-            (f"{base}.game_over", True),
-            (f"{base}.half_inning", "Final"),
-        ]
+        scores = [(game.away if side == 0 else game.home).score for side in (t1, t2)]
+        return final_entries(sb, scores, (lines.get("1"), lines.get("2")))
 
     # ----- public API ------------------------------------------------------
 
