@@ -380,6 +380,33 @@ class RioGameDataProvider:
         """A fielding position's abbreviation from its id or abbreviation; '' for none."""
         return cls._code_label(Position, v)
 
+    @staticmethod
+    def _seat_pitcher(entrant: dict, slot) -> None:
+        """Put the pitcher a frame names at P when its positions still have another one there.
+
+        After a swap in the pause menu, Rio 2.3.0's first frame has the new
+        pitcher but the positions from before the swap. The old pitcher gets the
+        place the new one came from, so nobody is on the field twice; every
+        other position stays as the frame has it. Without a valid slot the
+        positions alone say who pitches.
+        """
+        roster = entrant["roster"]
+        if type(slot) is not int or not 0 <= slot < len(roster) or not roster[slot]:
+            return
+        diamond = list(entrant["diamond"])  # the frame keeps its own
+        old = diamond[0]
+        if slot == old:
+            return
+        came_from = diamond.index(slot) if slot in diamond else None
+        diamond[0] = slot
+        positions = entrant["positions"]
+        positions[slot] = Position.PITCHER.label
+        if came_from is not None:
+            diamond[came_from] = old
+        if old is not None:
+            positions[old] = "" if came_from is None else Position(came_from).label
+        entrant["diamond"] = diamond
+
     @classmethod
     def parse_game_data(cls, game_json: dict) -> dict:
         """Convert a Project Rio game JSON into the board's state shape.
@@ -458,6 +485,7 @@ class RioGameDataProvider:
             # diamond is position-indexed (0=P..8=RF) -> roster slot, resolved to
             # a character name. The pitcher is just position 0 — no special case.
             fielding_entrant = data["entrants"][fielding_idx][0]
+            cls._seat_pitcher(fielding_entrant, game_json.get("pitcher"))
             fielding_roster = fielding_entrant["roster"]
             fielding_diamond = fielding_entrant.get("diamond", [None] * 9)
             field = {}
