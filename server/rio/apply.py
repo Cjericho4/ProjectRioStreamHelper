@@ -132,6 +132,47 @@ def _stadium_slug(val) -> str:
         return ""
 
 
+def final_entries(scoreboard_number: int, scores, linescores) -> list[tuple]:
+    """A finished game's result on the board; both arguments are in side order.
+
+    ``half_inning = "Final"`` is what every overlay reads as final (the same
+    value the completed-game applier writes); the next game's first frame
+    overwrites all of it.
+    """
+    base = f"score.{scoreboard_number}"
+    return [
+        (f"{base}.score_left", scores[0]),
+        (f"{base}.score_right", scores[1]),
+        (f"{base}.away_linescore", linescores[0] or []),
+        (f"{base}.home_linescore", linescores[1] or []),
+        (f"{base}.game_over", True),
+        (f"{base}.half_inning", "Final"),
+    ]
+
+
+def _captured_final_entries(scoreboard_number: int, game_id, home_team: int) -> list[tuple]:
+    """The final of a captured game, for a frame of that same game.
+
+    Project Rio writes the last frame and the stat file within milliseconds, and
+    two watchers read them, so the frame can land after the capture. So can any
+    later look at the same frame: a restart, a swap of the sides, a re-read. None
+    of them knows more than the stat file. ``home_team`` seats the result the way
+    this frame is seated, which may not be how the capture was.
+    """
+    captured = deep_get(State.state, f"postgame.{scoreboard_number}") or {}
+    if not game_id or not captured.get("present") or str(captured.get("gameId")) != str(game_id):
+        return []
+    home_side = (captured.get("meta") or {}).get("homeSide")
+    if home_side not in (1, 2):
+        return []  # captured by a version that did not say
+    sides = ("1", "2") if home_side == home_team else ("2", "1")
+    players, lines = captured.get("player") or {}, captured.get("linescore") or {}
+    scores = [(players.get(side) or {}).get("score") for side in sides]
+    if None in scores:
+        return []
+    return final_entries(scoreboard_number, scores, [lines.get(side) for side in sides])
+
+
 async def apply_parsed_game_to_state(parsed: dict, scoreboard_number: int, home_team: int = 2, side_reason: str = ""):
     """Write parsed game data into State under score.{scoreboard_number}.
 
@@ -321,6 +362,8 @@ async def apply_parsed_game_to_state(parsed: dict, scoreboard_number: int, home_
     # Overrides drive identity, so the match gate sees the pinned names too
     # (left → display slot 1, right → display slot 2).
     entries.extend(Match.identity_entries(scoreboard_number, *eff_names))
+    # Its game may already be over: the stat file has the last word on the result.
+    entries.extend(_captured_final_entries(scoreboard_number, parsed.get("game_id"), home_team))
     await State.SetBatch(entries)
     await State.Save()
     await Match.note_live(scoreboard_number)
