@@ -27,6 +27,7 @@ from watchfiles import Change, awatch
 from server.postgame import files as postgame_files
 from server.postgame import PostGame
 from server.postgame.files import norm_game_id
+from server.rio.hud_watcher import FOLDER_CHECK, folder_id
 from server.settings import Settings
 from server.state import State
 from server.utils.deep_dict import deep_get
@@ -101,7 +102,8 @@ class StatFileWatcher:
     async def _loop(cls) -> None:
         while cls._stop is not None and not cls._stop.is_set():
             d = postgame_files.stat_dir()
-            if not d.is_dir():
+            watched = folder_id(d)
+            if watched is None:
                 # Nothing to watch yet (no game has ever finished on this
                 # machine, or the HUD path points somewhere else). Not an error.
                 try:
@@ -118,10 +120,14 @@ class StatFileWatcher:
                     stop_event=cls._stop,
                     debounce=300,
                     step=200,
+                    rust_timeout=FOLDER_CHECK,
+                    yield_on_timeout=True,
                 ):
                     for change_type, path in changes:
                         if change_type in (Change.added, Change.modified):
                             await cls._on_file(Path(path))
+                    if folder_id(d) != watched:
+                        break  # deleted, or made again: this watch is on the old one
             except asyncio.CancelledError:
                 raise
             except Exception:

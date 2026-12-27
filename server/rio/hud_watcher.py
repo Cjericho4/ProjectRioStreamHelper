@@ -1,4 +1,5 @@
 import asyncio
+import stat
 import orjson
 from pathlib import Path
 from typing import Callable, Awaitable
@@ -17,6 +18,11 @@ from server.rio.frame import frame_from_hud
 # client_version). With none to read — a fresh install — assume the release
 # PRSH was last checked against.
 DEFAULT_CLIENT_VERSION = Version(2, 3, 0)
+
+# How long to wait before looking for a missing folder again.
+FOLDER_RETRY = 2.0
+# How often to look at a folder that reports no changes, in milliseconds.
+FOLDER_CHECK = 5000
 
 _version_cache: dict = {"key": None, "version": DEFAULT_CLIENT_VERSION}
 
@@ -61,6 +67,19 @@ def read_frame(data: dict, version: Version | str | None = None) -> tuple[HUDSna
     return hud, frame_from_hud(hud)
 
 
+def folder_id(folder: Path) -> tuple[int, int] | None:
+    """Which folder this is, or None if there is none.
+
+    A folder that was deleted and made again has the same path but is another
+    one, and a watch on the old one stays silent.
+    """
+    try:
+        info = folder.stat()
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino) if stat.S_ISDIR(info.st_mode) else None
+
+
 class HudWatcher:
     """Async file watcher for Project Rio's decoded.hud.json.
 
@@ -68,6 +87,9 @@ class HudWatcher:
     ReadDirectoryChanges on Windows) via the watchfiles library.
     This means zero CPU usage between HUD events — the OS kernel
     notifies us only when the file actually changes.
+
+    Project Rio makes the HudFiles folder and the file itself, maybe long after
+    PRSH started, so the watcher waits for the folder and reads what is in it.
     """
 
     def __init__(self, hud_file: Path, on_update: Callable[[dict], Awaitable[None]]):
@@ -77,13 +99,14 @@ class HudWatcher:
         # The typed file behind latest_game_data, for code that wants pyrio's view.
         self.latest_snapshot: HUDSnapshot | None = None
         self.last_error: str | None = None
+        # (mtime, size) of the file as last read, to notice a change without an event.
+        self._read_version: tuple[int, int] | None = None
         self._task: asyncio.Task | None = None
         self._stop_event = asyncio.Event()
 
     def start(self):
         self._stop_event.clear()
         self._task = asyncio.create_task(self._watch_loop())
-        logger.info(f"[HudWatcher] Watching {self.hud_file} (OS-level events via watchfiles)")
 
     async def stop(self):
         self._stop_event.set()
@@ -101,6 +124,7 @@ class HudWatcher:
         Sets self.last_error if the read fails, for diagnostics.
         """
         self.last_error = None
+        self._read_version = self._file_version()
         try:
             raw = await asyncio.to_thread(self._read_and_parse)
             if raw is not None:
@@ -111,35 +135,82 @@ class HudWatcher:
             logger.error(f"[HudWatcher] Error reading HUD file: {e}")
         return None
 
-    async def _watch_loop(self):
-        """Watch the HUD file's parent directory for changes to the target file."""
-        watch_dir = self.hud_file.parent
-        target_name = self.hud_file.name
-
+    def _file_version(self) -> tuple[int, int] | None:
         try:
-            async for changes in awatch(
-                watch_dir,
-                watch_filter=lambda change, path: Path(path).name == target_name,
-                stop_event=self._stop_event,
-                debounce=300,
-                step=200,
-            ):
-                # Any modification to the target file triggers a read
-                has_modify = any(
-                    change_type in (Change.modified, Change.added)
-                    for change_type, _ in changes
-                )
-                if has_modify:
-                    try:
-                        game = await self.reload()
-                        if game is not None and self.on_update:
-                            await self.on_update(game)
-                    except Exception as e:
-                        logger.error(f"[HudWatcher] Error processing HUD update: {e}")
-        except asyncio.CancelledError:
-            raise
+            info = self.hud_file.stat()
+        except OSError:
+            return None
+        return info.st_mtime_ns, info.st_size
+
+    async def _pause(self) -> None:
+        try:
+            await asyncio.wait_for(self._stop_event.wait(), timeout=FOLDER_RETRY)
+        except asyncio.TimeoutError:
+            pass
+
+    async def _update(self) -> None:
+        try:
+            game = await self.reload()
+            if game is not None and self.on_update:
+                await self.on_update(game)
         except Exception as e:
-            logger.error(f"[HudWatcher] Watch loop fatal error: {e}")
+            logger.error(f"[HudWatcher] Error processing HUD update: {e}")
+
+    async def _watch_loop(self):
+        """Watch the HUD file's folder, and wait for it while there is none."""
+        folder = self.hud_file.parent
+        waiting = missed = False
+        error = None
+        while not self._stop_event.is_set():
+            watched = folder_id(folder)
+            if watched is None:
+                if not waiting:
+                    waiting = missed = True
+                    logger.warning(f"[HudWatcher] Waiting for {folder}, which doesn't exist yet")
+                await self._pause()
+                continue
+            waiting = False
+            if error is None:
+                logger.info(f"[HudWatcher] Watching {self.hud_file} (OS-level events via watchfiles)")
+            try:
+                await self._watch_folder(folder, watched, read_now=missed)
+                error = None
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                if str(e) != error:
+                    error = str(e)
+                    logger.error(f"[HudWatcher] Watch failed, trying again: {e}")
+                await self._pause()
+            missed = True
+
+    async def _watch_folder(self, folder: Path, watched: tuple, read_now: bool) -> None:
+        """Read the file on every change, until the folder is gone or another one.
+
+        ``read_now``: the file may have been written while nobody watched. When
+        the watcher starts, the provider does the first read.
+        """
+        if read_now and self._file_version() not in (None, self._read_version):
+            await self._update()
+        async for changes in awatch(
+            folder,
+            watch_filter=lambda change, path: Path(path).name == self.hud_file.name,
+            stop_event=self._stop_event,
+            debounce=300,
+            step=200,
+            rust_timeout=FOLDER_CHECK,
+            yield_on_timeout=True,
+        ):
+            # Any modification to the target file triggers a read. So does one
+            # without an event: written before the watch was up.
+            has_modify = any(
+                change_type in (Change.modified, Change.added)
+                for change_type, _ in changes
+            )
+            if has_modify or self._file_version() not in (None, self._read_version):
+                await self._update()
+            if folder_id(folder) != watched:
+                return
 
     def _read_and_parse(self) -> dict | None:
         """Read the HUD file and turn it into a frame (see ``server/rio/frame.py``). Runs in a thread.
