@@ -165,6 +165,29 @@ async def test_no_hud_file_at_startup(rio):
     await until(lambda: inning() == 9)
 
 
+async def test_updates_keep_coming_without_a_reread(rio, monkeypatch):
+    """PRSH_HUD_FILE in a folder that doesn't exist yet: every update arrives by itself."""
+    monkeypatch.setenv("PRSH_HUD_FILE", str(rio))
+    await Provider.Start()
+    await asyncio.sleep(0.2)
+    for frame, expected in (("game1_start", 1), ("game1_mid", 9)) * 3:
+        write(rio, frame)
+        await until(lambda: inning() == expected)
+
+
+async def test_updates_keep_coming_after_a_reread(rio, monkeypatch):
+    """A re-read shows one frame; the watcher has to bring the next ones."""
+    monkeypatch.setenv("PRSH_HUD_FILE", str(rio))
+    await Provider.Start()
+    assert await Provider.ReloadHudPath() is False
+    write(rio)
+    assert await Provider.ReloadHudPath() is True
+    assert inning() == 1
+    for frame, expected in (("game1_mid", 9), ("game1_start", 1), ("game1_mid", 9)):
+        write(rio, frame)
+        await until(lambda: inning() == expected)
+
+
 async def test_an_empty_folder_at_startup(rio):
     rio.parent.mkdir(parents=True)
     await Provider.Start()
