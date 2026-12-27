@@ -58,7 +58,6 @@ async def get_user_hud_path() -> Path | None:
     PRSH_HUD_FILE (isolated agent/CI runs — see server/paths.py) is
     authoritative and skips the existence check: the watcher watches the
     parent directory, so the file may not exist until a replay writes it.
-    The parent directory must exist at startup.
     """
     override = os.environ.get("PRSH_HUD_FILE")
     if override:
@@ -75,6 +74,17 @@ async def get_user_hud_path() -> Path | None:
         return default
 
     return None
+
+
+def expected_hud_path() -> Path | None:
+    """The HUD file to wait for when ``get_user_hud_path`` finds none.
+
+    A new Project Rio has not made it yet. A configured path is waited for as it
+    is: the default appearing must not take its place.
+    """
+    user_path = Settings.Get("project_rio.hud_path", "")
+    path = Path(user_path) if user_path else get_default_hud_file_path()
+    return path if path.suffix == ".json" else None
 
 
 async def release_and_clear_game(scoreboard_number: int, *, reproject: bool = True) -> None:
@@ -271,15 +281,34 @@ class RioGameDataProvider:
         if not hud_path:
             logger.warning(f"[RioGameDataProvider] HUD file not found. "
                            f"Set project_rio.hud_path in settings or place file at {get_default_hud_file_path()}")
+            await cls._await_hud_file()
             return
 
         cls.hud_watcher = HudWatcher(hud_path, on_update=cls._on_hud_game_update)
         cls.hud_watcher.start()
+        if not hud_path.exists():
+            return  # the watcher reads it when Project Rio writes it
 
         # Do an initial read
         game = await cls.hud_watcher.reload()
         if game:
             await cls._on_hud_game_update(game)
+
+    @classmethod
+    async def _await_hud_file(cls) -> None:
+        """Watch for the HUD file that Project Rio has not written yet.
+
+        A watcher that has read a file keeps it; one that still waits moves to
+        the path that is expected now.
+        """
+        path = expected_hud_path()
+        if cls.hud_watcher:
+            if cls.hud_watcher.hud_file == path or cls.hud_watcher.hud_file.exists():
+                return
+            await cls.Stop()
+        if path:
+            cls.hud_watcher = HudWatcher(path, on_update=cls._on_hud_game_update)
+            cls.hud_watcher.start()
 
     @classmethod
     async def Stop(cls):
@@ -298,6 +327,7 @@ class RioGameDataProvider:
         """
         new_path = await get_user_hud_path()
         if not new_path:
+            await cls._await_hud_file()
             raise FileNotFoundError("No valid HUD path found")
 
         # Both callers are the producer asking for the feed (Re-read HUD, a new
