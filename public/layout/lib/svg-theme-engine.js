@@ -86,6 +86,7 @@ export function createThemeEngine({ host, element, fallbackSvg }) {
     host.querySelectorAll('[data-slot]').forEach((node) => {
       slots[node.getAttribute('data-slot')] = node;
       if (node.tagName.toLowerCase() === 'text' && node.getAttribute('data-maxw')) refitList.push(node);
+      if (node.tagName.toLowerCase() === 'image') hideWhileBroken(node);
     });
     themeName = name;
     return true;
@@ -98,6 +99,14 @@ export function createThemeEngine({ host, element, fallbackSvg }) {
     el.textContent = v;
     if (optional) el.setAttribute('opacity', v ? '1' : '0');
     else el.removeAttribute('opacity');
+  }
+
+  // A picture that isn't there (no asset pack, or a file missing from it) leaves
+  // its place empty; the browser would draw its broken-image icon. By visibility:
+  // the opacity is set on every update, and the mounts animate it.
+  function hideWhileBroken(el) {
+    el.addEventListener('error', () => { el.style.visibility = 'hidden'; });
+    el.addEventListener('load', () => { el.style.visibility = ''; });
   }
 
   function setImage(slotName, url) {
